@@ -9,9 +9,7 @@ Agent Control is a free, MIT-licensed Windows desktop companion for developers w
 [![Built with Tauri 2 + Rust](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust-24C8DB)](https://tauri.app)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](#status-limits-and-roadmap)
 
-![Agent Control showing a mixed Hermes and Codex session board, a transcript mirror, the Coordinator mark, the prompt shelf and per-target send receipts](docs/assets/agent-control-board.png)
-
-> **Pre-alpha, Windows only, built from source.** Everything described below was exercised against live Hermes and Codex sessions on 2026-12-13. The screenshot shows generic demo sessions; no private conversation content is included.
+> **Pre-alpha, Windows only, built from source.** Everything described below was exercised against live Hermes and Codex sessions on 2026-12-13. The interface is a working prototype and is expected to change; this README deliberately does not present the current layout as final.
 
 ## Contents
 
@@ -222,8 +220,7 @@ agent-control/
 │  └─ src-tauri/src/lib.rs       # pollers, commands, tray, hotkey, state file
 ├─ docs/
 │  ├─ architecture.md            # process and settings seam map
-│  ├─ 2026-12-13-codex-work-order-01.md
-│  └─ assets/agent-control-board.png
+│  └─ 2026-12-13-codex-work-order-01.md
 ├─ README.dev.md                 # developer notes, proofs and transport detail
 └─ LICENSE
 ```
