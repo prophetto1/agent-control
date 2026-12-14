@@ -87,16 +87,20 @@ Each stage must keep the invariants in §7 and the acceptance criteria in §22 g
 
 ### 6.1 Process and trust boundaries
 
-```mermaid
-flowchart LR
-  Web["React board in WebView2"] <-->|"Tauri commands (invoke)"| Shell["Rust shell: cached board, settings, tray"]
-  Shell <--> Core["hc-core adapters"]
-  Core <-->|"Gateway WebSocket"| Hermes["Hermes Gateway"]
-  Core <-->|"App Server JSON-RPC over stdio"| Codex["codex app-server"]
-  Core <-->|"queue CLI"| CodexCli["codex queue"]
-  Shell --> State["%APPDATA%\\agent-control\\state.json"]
-  Shim["ac-mcp stdio shim (planned)"] <-->|"127.0.0.1 + token"| Shell
-  Session["Hermes / Codex session (planned MCP client)"] <-->|"MCP"| Shim
+```text
+WebView2 (React board)
+   │  Tauri invoke: snapshot / select_session / send_message / get_app_state / set_app_state
+   ▼
+Rust shell (cached board · pollers · settings · tray)
+   │  hc-core
+   ├── Hermes Gateway ◀── WebSocket ── gateway.ready → session.active_list → session.transcript
+   │                                   (send: fresh attach → client.capabilities → session.resume → prompt.submit)
+   ├── codex app-server ◀── JSON-RPC over stdio ── thread/list → thread/items/list
+   └── codex CLI ◀── queue ── codex queue --thread <id> --message <text>
+   │
+   └── %APPDATA%\agent-control\state.json  (native settings)
+
+Planned: Hermes / Codex session ── MCP ──▶ ac-mcp stdio shim ── 127.0.0.1 + token ──▶ Rust shell
 ```
 
 Boundaries:
