@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/hc-core"]
+exclude = ["app/src-tauri"]
+resolver = "2"

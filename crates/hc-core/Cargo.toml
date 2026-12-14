@@ -1,0 +1,14 @@
+[package]
+name = "hc-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures-util = "0.3.34"
+http = "1.6.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "net"] }
+tokio-tungstenite = "0.30.0"
+uuid = { version = "1.29.3", features = ["v4"] }
