@@ -14,6 +14,7 @@ Agent Control is a free, MIT-licensed Windows desktop companion for developers w
 ## Contents
 
 - [At a glance](#at-a-glance)
+- [Technical specification](docs/agent-control-specification-v1.md)
 - [Who it is for](#who-it-is-for)
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
@@ -220,6 +221,7 @@ agent-control/
 │  └─ src-tauri/src/lib.rs       # pollers, commands, tray, hotkey, state file
 ├─ docs/
 │  ├─ architecture.md            # process and settings seam map
+│  ├─ agent-control-specification-v1.md # full technical specification
 │  └─ 2026-12-13-codex-work-order-01.md
 ├─ README.dev.md                 # developer notes, proofs and transport detail
 └─ LICENSE
