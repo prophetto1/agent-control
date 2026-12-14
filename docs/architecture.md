@@ -14,6 +14,6 @@ The webview calls `snapshot` to display the cache and `select_session` to choose
 
 ## Settings
 
-The webview's [state hook](../app/src/useAppState.ts) calls `get_app_state` and `set_app_state` with a versioned prompt list and one optional Coordinator session key. The WebView fallback reads the prototype's `hc.prompts` and `hc.gate` entries and saves changes together under `ac.appState`. The app keeps the existing `%LOCALAPPDATA%\com.jonwc.hermescontrol` WebView profile across the product identifier change.
+The webview's [state hook](../app/src/useAppState.ts) calls `get_app_state` and `set_app_state` with a versioned prompt list and one optional Coordinator session key. Rust owns the file at `%APPDATA%\agent-control\state.json`: it validates the shape, serializes reads and writes behind a lock, and replaces the file atomically through a temporary file. On first run the hook moves the prototype's `hc.prompts` and `hc.gate` entries into the native state; a WebView storage fallback remains for browser builds outside Tauri. The app keeps the existing `%LOCALAPPDATA%\com.jonwc.hermescontrol` WebView profile across the product identifier change.
 
-The native settings seam reserves `%APPDATA%\agent-control\state.json` for the Rust implementation. This build persists preferences in WebView storage and connects to the adapters through Tauri commands. The MCP bridge belongs to the separate backend workstream.
+The MCP bridge belongs to the separate backend workstream.

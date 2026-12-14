@@ -4,11 +4,13 @@
 //! board of Hermes sessions and Codex threads, and the webview reads the cache
 //! through one command. Closing hides to tray; Quit is tray-only.
 
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hc_core::{CodexClient, HermesClient, SessionRow, TranscriptRow, attach_with};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, State, WindowEvent};
@@ -93,6 +95,132 @@ fn select_session(board: State<'_, BoardHandle>, key: String) {
 fn set_always_on_top(window: tauri::WebviewWindow, enabled: bool) -> bool {
     let _ = window.set_always_on_top(enabled);
     enabled
+}
+
+/// Persisted preferences. The webview owns the shape; Rust owns the file.
+#[derive(Clone, Serialize, Deserialize)]
+struct PromptSlot {
+    id: String,
+    text: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    families: Option<Vec<String>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AppSettings {
+    version: u32,
+    #[serde(default)]
+    prompts: Vec<PromptSlot>,
+    #[serde(default)]
+    coordinator: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            prompts: Vec::new(),
+            coordinator: None,
+        }
+    }
+}
+
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+fn state_dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("agent-control")
+}
+
+fn state_path() -> PathBuf {
+    state_dir().join("state.json")
+}
+
+fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    if settings.version != 1 {
+        return Err(format!("unsupported state version {}", settings.version));
+    }
+    if settings.prompts.len() > 64 {
+        return Err("too many prompt slots".into());
+    }
+    if let Some(key) = &settings.coordinator {
+        let valid = (key.starts_with("hermes:") || key.starts_with("codex:")) && key.len() > 7;
+        if !valid {
+            return Err("coordinator must be a hermes:<id> or codex:<id> key".into());
+        }
+    }
+    for slot in &settings.prompts {
+        if slot.id.is_empty() || slot.id.len() > 128 {
+            return Err("prompt id must be 1..128 characters".into());
+        }
+        if slot.text.len() > 8192 {
+            return Err("prompt text exceeds 8192 bytes".into());
+        }
+        if let Some(label) = &slot.label
+            && label.len() > 128
+        {
+            return Err("prompt label exceeds 128 bytes".into());
+        }
+        if let Some(families) = &slot.families {
+            if families.len() > 2 {
+                return Err("prompt family list is too long".into());
+            }
+            if families.iter().any(|family| family != "hermes" && family != "codex") {
+                return Err("prompt family must be hermes or codex".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_app_settings() -> AppSettings {
+    let path = state_path();
+    let Ok(text) = fs::read_to_string(&path) else {
+        return AppSettings::default();
+    };
+    match serde_json::from_str(&text) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!(
+                "agent-control: ignoring unreadable settings at {}: {error}",
+                path.display()
+            );
+            AppSettings::default()
+        }
+    }
+}
+
+fn save_app_settings(settings: &AppSettings) -> Result<(), String> {
+    validate_settings(settings)?;
+    let dir = state_dir();
+    fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let path = state_path();
+    let tmp = dir.join("state.json.tmp");
+    let json = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
+    fs::write(&tmp, json).map_err(|error| format!("write {}: {error}", tmp.display()))?;
+    if let Err(first) = fs::rename(&tmp, &path) {
+        // Windows can refuse a replace while another handle is open; retry once.
+        let _ = fs::remove_file(&path);
+        fs::rename(&tmp, &path)
+            .map_err(|error| format!("replace {} ({first}; {error})", path.display()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_app_state() -> AppSettings {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    load_app_settings()
+}
+
+#[tauri::command]
+fn set_app_state(state: AppSettings) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    save_app_settings(&state)
 }
 
 #[derive(Clone, Serialize)]
@@ -326,7 +454,9 @@ pub fn run() {
             snapshot,
             select_session,
             set_always_on_top,
-            send_message
+            send_message,
+            get_app_state,
+            set_app_state
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -355,5 +485,38 @@ mod tests {
 
         board.update_transcript("codex:c1", Vec::new(), Some("from Codex".into()));
         assert_eq!(board.snapshot().latest_assistant.as_deref(), Some("from Codex"));
+    }
+
+    #[test]
+    fn settings_validate_and_round_trip() {
+        let settings = AppSettings {
+            version: 1,
+            prompts: vec![PromptSlot {
+                id: "slot-1".into(),
+                text: "brief the board".into(),
+                label: Some("Brief".into()),
+                families: Some(vec!["hermes".into(), "codex".into()]),
+            }],
+            coordinator: Some("codex:c1".into()),
+        };
+        assert!(validate_settings(&settings).is_ok());
+
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.prompts.len(), 1);
+        assert_eq!(back.prompts[0].text, "brief the board");
+        assert_eq!(back.coordinator.as_deref(), Some("codex:c1"));
+
+        let mut invalid = settings.clone();
+        invalid.coordinator = Some("bogus".into());
+        assert!(validate_settings(&invalid).is_err());
+
+        invalid.coordinator = None;
+        invalid.version = 2;
+        assert!(validate_settings(&invalid).is_err());
+
+        invalid.version = 1;
+        invalid.prompts[0].families = Some(vec!["other".into()]);
+        assert!(validate_settings(&invalid).is_err());
     }
 }
