@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
@@ -12,15 +12,16 @@ import {
   PinOff,
   Plus,
   Radio,
+  Save,
   SendHorizontal,
   Terminal,
   User,
   Wrench,
   X,
 } from "lucide-react";
+import { useAppState, type Family, type PromptSlot } from "./useAppState";
 import "./styles.css";
 
-type Family = "hermes" | "codex";
 type Status = "working" | "idle" | "unknown";
 type Filter = "all" | Family;
 
@@ -49,8 +50,10 @@ interface Snapshot {
   hermes_error: string | null;
   codex_error: string | null;
   updated_at: number | null;
+  shortcut_available: boolean;
   selected: string | null;
   transcript: TranscriptRow[];
+  latest_assistant: string | null;
 }
 
 interface SendOutcome {
@@ -67,7 +70,13 @@ interface Chip {
   error: string | null;
 }
 
+interface SendBatch {
+  body: string;
+  chips: Chip[];
+}
+
 const MAX_TARGETS = 8;
+const VISIBLE_SLOTS = 5;
 
 const keyOf = (row: SessionRow) => `${row.family}:${row.id}`;
 
@@ -102,28 +111,11 @@ export default function Board() {
   const [picked, setPicked] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  const [chips, setChips] = useState<Chip[]>([]);
-  const [prompts, setPrompts] = useState<string[]>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem("hc.prompts") ?? "[]");
-      return Array.isArray(raw) ? raw.filter((p) => typeof p === "string") : [];
-    } catch {
-      return [];
-    }
-  });
-  const [gateKey, setGateKey] = useState<string | null>(() =>
-    localStorage.getItem("hc.gate"),
-  );
+  const [lastSend, setLastSend] = useState<SendBatch | null>(null);
   const [shelfOpen, setShelfOpen] = useState(false);
-
-  useEffect(() => {
-    localStorage.setItem("hc.prompts", JSON.stringify(prompts));
-  }, [prompts]);
-
-  useEffect(() => {
-    if (gateKey) localStorage.setItem("hc.gate", gateKey);
-    else localStorage.removeItem("hc.gate");
-  }, [gateKey]);
+  const [editingPromptId, setEditingPromptId] = useState<string | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const { state: appState, update: updateAppState, settingsBusy, settingsError } = useAppState();
 
   useEffect(() => {
     let alive = true;
@@ -164,11 +156,54 @@ export default function Board() {
 
   const selectedRow = allRows.find((row) => keyOf(row) === snap?.selected) ?? null;
   const targets = picked.length ? picked : snap?.selected ? [snap.selected] : [];
+  const firstPickedFamily = picked[0]?.startsWith("hermes:") ? "hermes" : "codex";
+  const pickedFamily =
+    picked.length > 0 && picked.every((key) => key.startsWith(`${firstPickedFamily}:`))
+      ? firstPickedFamily
+      : null;
+  const visiblePrompts = useMemo(
+    () =>
+      appState.prompts.filter(
+        (slot) =>
+          !slot.families?.length ||
+          slot.families.some((family) => family === filter || family === pickedFamily),
+      ),
+    [appState.prompts, filter, pickedFamily],
+  );
+  const editingSlot = visiblePrompts.find((slot) => slot.id === editingPromptId && slot.text);
+  const promptCount = appState.prompts.filter((slot) => slot.text).length;
+  const chips = lastSend?.chips ?? [];
+
+  const loadPrompt = useCallback(
+    (slot: PromptSlot) => {
+      if (sending) return;
+      setText(slot.text);
+      setEditingPromptId(slot.id);
+      composer.current?.focus();
+    },
+    [sending],
+  );
+
+  useEffect(() => {
+    const loadShortcut = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
+      if (!/^Digit[1-5]$/.test(event.code)) return;
+      const slot = visiblePrompts[Number(event.code.slice(-1)) - 1];
+      if (!slot?.text) return;
+      event.preventDefault();
+      loadPrompt(slot);
+    };
+    window.addEventListener("keydown", loadShortcut);
+    return () => window.removeEventListener("keydown", loadShortcut);
+  }, [loadPrompt, visiblePrompts]);
 
   const choose = async (row: SessionRow) => {
-    await invoke("select_session", { key: keyOf(row) });
+    const key = keyOf(row);
+    await invoke("select_session", { key });
     setSnap((current) =>
-      current ? { ...current, selected: keyOf(row), transcript: [] } : current,
+      current && current.selected !== key
+        ? { ...current, selected: key, transcript: [], latest_assistant: null }
+        : current,
     );
   };
 
@@ -186,25 +221,45 @@ export default function Board() {
     setPinned(next);
   };
 
-  const savePrompt = () => {
+  const savePrompt = async (slot?: PromptSlot, emptySlotsBefore = 0) => {
     const body = text.trim();
-    if (!body) return;
-    setPrompts((current) =>
-      current.includes(body) ? current : [...current, body].slice(-12),
-    );
-    setShelfOpen(true);
+    if (!body || sending) return;
+
+    const id = slot?.id ?? crypto.randomUUID();
+    const saved = await updateAppState((current) => ({
+      ...current,
+      prompts: slot
+        ? current.prompts.map((prompt) => (prompt.id === id ? { ...prompt, text: body } : prompt))
+        : [
+            ...current.prompts,
+            ...Array.from({ length: emptySlotsBefore }, () => ({ id: crypto.randomUUID(), text: "" })),
+            { id, text: body },
+          ],
+    }));
+    if (saved) {
+      setEditingPromptId(id);
+      setShelfOpen(true);
+    }
   };
 
-  const removePrompt = (value: string) => {
-    setPrompts((current) => current.filter((item) => item !== value));
+  const removePrompt = async (id: string) => {
+    const cleared = await updateAppState((current) => ({
+      ...current,
+      prompts: current.prompts.map((slot) => (slot.id === id ? { id, text: "" } : slot)),
+    }));
+    if (cleared) setEditingPromptId((current) => (current === id ? null : current));
   };
 
-  const gateSelected = selectedRow != null && keyOf(selectedRow) === gateKey;
+  const coordinatorSelected =
+    selectedRow != null && keyOf(selectedRow) === appState.coordinator;
 
-  const toggleGate = () => {
+  const toggleCoordinator = () => {
     if (!selectedRow) return;
     const key = keyOf(selectedRow);
-    setGateKey(gateKey === key ? null : key);
+    void updateAppState((current) => ({
+      ...current,
+      coordinator: current.coordinator === key ? null : key,
+    }));
   };
 
   const send = async () => {
@@ -231,18 +286,27 @@ export default function Board() {
         }
       }),
     );
-    setChips(
-      results.map((result) => ({
-        key: result.key,
-        title: byKey.get(result.key)?.title || result.key,
-        ok: result.ok,
-        error: result.error,
-      })),
-    );
+    const newChips = results.map((result) => ({
+      key: result.key,
+      title: byKey.get(result.key)?.title || result.key,
+      ok: result.ok,
+      error: result.error,
+    }));
+    const retrying =
+      lastSend?.body === body &&
+      targets.every((key) => lastSend.chips.some((chip) => chip.key === key && !chip.ok));
+    setLastSend({
+      body,
+      chips: retrying
+        ? lastSend.chips.map((chip) => newChips.find(({ key }) => key === chip.key) ?? chip)
+        : newChips,
+    });
     setSending(false);
-    if (results.every((result) => result.ok)) {
+    const failed = results.filter((result) => !result.ok).map(({ key }) => key);
+    setPicked(failed);
+    if (failed.length === 0) {
       setText("");
-      setPicked([]);
+      setEditingPromptId(null);
     }
   };
 
@@ -287,10 +351,11 @@ export default function Board() {
         </button>
       </nav>
 
-      {(snap?.hermes_error || snap?.codex_error) && (
+      {(snap?.hermes_error || snap?.codex_error || settingsError) && (
         <div className="banner">
           {snap?.hermes_error && <span>H: {snap.hermes_error}</span>}
           {snap?.codex_error && <span>C: {snap.codex_error}</span>}
+          {settingsError && <span role="status">{settingsError}</span>}
         </div>
       )}
 
@@ -317,6 +382,7 @@ export default function Board() {
             >
               <button
                 className={`tick ${isPicked ? "on" : ""}`}
+                disabled={sending}
                 onClick={(event) => {
                   event.stopPropagation();
                   togglePick(key);
@@ -334,8 +400,8 @@ export default function Board() {
                   <Bot size={11} />
                 )}
               </span>
-              {key === gateKey && (
-                <span className="gate-mark" title="Communication agent">
+              {key === appState.coordinator && (
+                <span className="coordinator-mark" title="Coordinator" role="img" aria-label="Coordinator">
                   <Radio size={9} />
                 </span>
               )}
@@ -353,9 +419,11 @@ export default function Board() {
       <div className="thead">
         {selectedRow ? (
           <>
-            <strong>{selectedRow.title || selectedRow.id}</strong>
+            <strong title={selectedRow.title || selectedRow.id}>
+              {selectedRow.title || selectedRow.id}
+            </strong>
             <span>
-              {selectedRow.status}
+              {selectedRow.family === "hermes" ? "Hermes" : "Codex"} · {selectedRow.status}
               {selectedRow.status_source === "inferred" ? "~" : ""} ·{" "}
               {selectedRow.model ?? "—"}
               {selectedRow.message_count != null
@@ -363,10 +431,12 @@ export default function Board() {
                 : ""}
             </span>
             <button
-              className={`icon gate ${gateSelected ? "on" : ""}`}
-              onClick={toggleGate}
-              title="Communication agent"
-              aria-pressed={gateSelected}
+              className={`icon coordinator ${coordinatorSelected ? "on" : ""}`}
+              onClick={toggleCoordinator}
+              title={coordinatorSelected ? "Clear Coordinator" : "Set as Coordinator"}
+              aria-label={coordinatorSelected ? "Clear Coordinator" : "Set as Coordinator"}
+              aria-pressed={coordinatorSelected}
+              disabled={settingsBusy}
             >
               <Radio size={11} />
             </button>
@@ -375,6 +445,15 @@ export default function Board() {
           <span className="muted">Select a session</span>
         )}
       </div>
+
+      {coordinatorSelected && (
+        <div className="briefing">
+          <strong>Coordinator</strong>
+          <span title={snap?.latest_assistant ?? undefined}>
+            {snap?.latest_assistant ?? "No assistant reply yet"}
+          </span>
+        </div>
+      )}
 
       <main className="transcript" aria-live="polite">
         {(snap?.transcript ?? []).map((row) => (
@@ -413,41 +492,79 @@ export default function Board() {
         </button>
         {shelfOpen ? (
           <>
-            <div className="shelf-list">
-              {prompts.length === 0 && (
-                <span className="shelf-empty">Write text, then ＋ to save</span>
-              )}
-              {prompts.map((prompt) => (
-                <span className="shelf-chip" key={prompt} title={prompt}>
-                  <button
-                    className="shelf-load"
-                    onClick={() => setText(prompt)}
-                    title="Load into composer"
+            <div className="shelf-list" aria-label="Prompt slots">
+              {Array.from({ length: Math.max(VISIBLE_SLOTS, visiblePrompts.length) }, (_, index) => {
+                const slot = visiblePrompts[index];
+                const number = index + 1;
+                const shortcut = number <= VISIBLE_SLOTS ? `Alt+${number}` : undefined;
+                const label = slot?.label || slot?.text;
+                return (
+                  <div
+                    className={`shelf-chip ${slot && editingSlot?.id === slot.id ? "editing" : ""}`}
+                    key={slot?.id ?? `empty-${number}`}
                   >
-                    {prompt.length > 24 ? `${prompt.slice(0, 24)}…` : prompt}
-                  </button>
-                  <button
-                    className="shelf-del"
-                    onClick={() => removePrompt(prompt)}
-                    aria-label="Delete prompt"
-                  >
-                    <X size={8} />
-                  </button>
-                </span>
-              ))}
+                    <span className="shelf-number" aria-hidden="true">{number}</span>
+                    {slot?.text ? (
+                      <>
+                        <button
+                          className="shelf-load"
+                          onClick={() => loadPrompt(slot)}
+                          title={shortcut ? `${shortcut} · ${slot.text}` : slot.text}
+                          aria-label={`Load prompt ${number}, ${label}`}
+                          aria-keyshortcuts={shortcut}
+                          disabled={sending}
+                        >
+                          {label}
+                        </button>
+                        <button
+                          className="shelf-action"
+                          onClick={() => { void removePrompt(slot.id); }}
+                          title={`Clear prompt slot ${number}`}
+                          aria-label={`Clear prompt slot ${number}`}
+                          disabled={settingsBusy}
+                        >
+                          <X size={8} />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="shelf-action empty-slot"
+                        onClick={() => { void savePrompt(slot, Math.max(0, index - visiblePrompts.length)); }}
+                        title={`Save draft to slot ${number}`}
+                        aria-label={`Save draft to slot ${number}`}
+                        disabled={!text.trim() || settingsBusy || sending}
+                      >
+                        <Plus size={10} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
+            {editingSlot && (
+              <button
+                className="icon"
+                onClick={() => { void savePrompt(editingSlot); }}
+                disabled={!text.trim() || text.trim() === editingSlot.text || settingsBusy || sending}
+                title="Update loaded prompt"
+                aria-label="Update loaded prompt"
+              >
+                <Save size={11} />
+              </button>
+            )}
             <button
               className="icon"
-              onClick={savePrompt}
-              disabled={!text.trim()}
-              title="Save composer text as a prompt"
+              onClick={() => { void savePrompt(visiblePrompts.find((slot) => !slot.text)); }}
+              disabled={!text.trim() || settingsBusy || sending}
+              title="Save draft as a new prompt"
+              aria-label="Save draft as a new prompt"
             >
               <Plus size={11} />
             </button>
           </>
         ) : (
           <span className="shelf-hint">
-            {prompts.length ? `${prompts.length} prompts` : "Prompt shelf"}
+            {promptCount ? `${promptCount} prompts` : "Prompt shelf"}
           </span>
         )}
       </div>
@@ -469,7 +586,9 @@ export default function Board() {
           <Mic size={12} />
         </button>
         <textarea
+          ref={composer}
           value={text}
+          readOnly={sending}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -503,7 +622,7 @@ export default function Board() {
             ? `upd ${Math.max(0, Math.round(Date.now() / 1000 - snap.updated_at))}s`
             : "connecting…"}
         </span>
-        <span>Ctrl+Alt+H</span>
+        <span>{snap?.shortcut_available ? "Ctrl+Alt+H" : "Tray"}</span>
       </footer>
     </div>
   );

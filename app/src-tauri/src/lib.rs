@@ -20,12 +20,35 @@ struct Board {
     hermes_error: Option<String>,
     codex_error: Option<String>,
     updated_at: Option<i64>,
+    shortcut_available: bool,
     /// `hermes:<id>` or `codex:<id>`
     selected: Option<String>,
     transcript: Vec<TranscriptRow>,
+    latest_assistant: Option<String>,
 }
 
 impl Board {
+    fn select(&mut self, selected: Option<String>) {
+        if self.selected != selected {
+            self.selected = selected;
+            self.transcript.clear();
+            self.latest_assistant = None;
+        }
+    }
+
+    fn update_transcript(
+        &mut self,
+        key: &str,
+        rows: Vec<TranscriptRow>,
+        latest_assistant: Option<String>,
+    ) {
+        // The user can change selection while either runtime is returning rows.
+        if self.selected.as_deref() == Some(key) {
+            self.transcript = rows;
+            self.latest_assistant = latest_assistant;
+        }
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             hermes: self.hermes.clone(),
@@ -33,8 +56,10 @@ impl Board {
             hermes_error: self.hermes_error.clone(),
             codex_error: self.codex_error.clone(),
             updated_at: self.updated_at,
+            shortcut_available: self.shortcut_available,
             selected: self.selected.clone(),
             transcript: self.transcript.clone(),
+            latest_assistant: self.latest_assistant.clone(),
         }
     }
 }
@@ -46,8 +71,10 @@ struct Snapshot {
     hermes_error: Option<String>,
     codex_error: Option<String>,
     updated_at: Option<i64>,
+    shortcut_available: bool,
     selected: Option<String>,
     transcript: Vec<TranscriptRow>,
+    latest_assistant: Option<String>,
 }
 
 struct BoardHandle(Arc<Mutex<Board>>);
@@ -59,8 +86,7 @@ fn snapshot(board: State<'_, BoardHandle>) -> Snapshot {
 
 #[tauri::command]
 fn select_session(board: State<'_, BoardHandle>, key: String) {
-    let mut board = board.0.lock().unwrap();
-    board.selected = if key.is_empty() { None } else { Some(key) };
+    board.0.lock().unwrap().select((!key.is_empty()).then_some(key));
 }
 
 #[tauri::command]
@@ -137,12 +163,18 @@ async fn hermes_loop(board: Arc<Mutex<Board>>) {
                                 b.updated_at = Some(now_secs());
                                 b.selected.clone()
                             };
-                            if let Some(id) = selected
-                                .as_deref()
-                                .and_then(|key| key.strip_prefix("hermes:"))
+                            if let Some(key) = selected.as_deref()
+                                && let Some(id) = key.strip_prefix("hermes:")
                             {
                                 match client.transcript(id, 40).await {
-                                    Ok(rows) => board.lock().unwrap().transcript = rows,
+                                    Ok(rows) => {
+                                        let latest = rows
+                                            .iter()
+                                            .filter(|row| row.role == "assistant")
+                                            .max_by_key(|row| row.at_ms)
+                                            .map(|row| row.text.clone());
+                                        board.lock().unwrap().update_transcript(key, rows, latest);
+                                    }
                                     Err(error) => {
                                         board.lock().unwrap().hermes_error = Some(error.to_string());
                                         break;
@@ -184,12 +216,15 @@ async fn codex_loop(board: Arc<Mutex<Board>>) {
                                 b.updated_at = Some(now_secs());
                                 b.selected.clone()
                             };
-                            if let Some(id) = selected
-                                .as_deref()
-                                .and_then(|key| key.strip_prefix("codex:"))
+                            if let Some(key) = selected.as_deref()
+                                && let Some(id) = key.strip_prefix("codex:")
                             {
-                                match client.thread_items(id, 40).await {
-                                    Ok(rows) => board.lock().unwrap().transcript = rows,
+                                match client.thread_transcript(id, 40).await {
+                                    Ok(transcript) => board.lock().unwrap().update_transcript(
+                                        key,
+                                        transcript.rows,
+                                        transcript.latest_assistant,
+                                    ),
                                     Err(error) => {
                                         board.lock().unwrap().codex_error = Some(error.to_string());
                                         break;
@@ -237,7 +272,10 @@ pub fn run() {
         .manage(BoardHandle(board.clone()))
         .setup(move |app| {
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
-            app.global_shortcut().register("ctrl+alt+h")?;
+            // The renamed app has its own instance ID. An older copy may still
+            // own the shortcut, so the tray must remain available.
+            board.lock().unwrap().shortcut_available =
+                app.global_shortcut().register("ctrl+alt+h").is_ok();
 
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>)?;
@@ -298,4 +336,24 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Agent Control");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_families_rejects_a_late_transcript() {
+        let mut board = Board::default();
+        board.select(Some("hermes:h1".into()));
+        board.update_transcript("hermes:h1", Vec::new(), Some("from Hermes".into()));
+        assert_eq!(board.snapshot().latest_assistant.as_deref(), Some("from Hermes"));
+
+        board.select(Some("codex:c1".into()));
+        board.update_transcript("hermes:h1", Vec::new(), Some("late Hermes reply".into()));
+        assert!(board.snapshot().latest_assistant.is_none());
+
+        board.update_transcript("codex:c1", Vec::new(), Some("from Codex".into()));
+        assert_eq!(board.snapshot().latest_assistant.as_deref(), Some("from Codex"));
+    }
 }

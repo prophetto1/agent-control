@@ -33,6 +33,11 @@ pub struct CodexClient {
     next_id: u64,
 }
 
+pub struct CodexTranscript {
+    pub rows: Vec<TranscriptRow>,
+    pub latest_assistant: Option<String>,
+}
+
 impl CodexClient {
     /// Spawn `codex app-server`.
     pub async fn spawn() -> Result<Self, Error> {
@@ -158,6 +163,15 @@ impl CodexClient {
         thread_id: &str,
         limit: u32,
     ) -> Result<Vec<TranscriptRow>, Error> {
+        Ok(self.thread_transcript(thread_id, limit).await?.rows)
+    }
+
+    /// Return the same rows with the most recent assistant reply for display.
+    pub async fn thread_transcript(
+        &mut self,
+        thread_id: &str,
+        limit: u32,
+    ) -> Result<CodexTranscript, Error> {
         let listed = self
             .request(
                 "thread/items/list",
@@ -168,8 +182,8 @@ impl CodexClient {
                 }),
             )
             .await;
-        match listed {
-            Ok(result) => Ok(normalize_items(&result)),
+        let (rows, newest_first) = match listed {
+            Ok(result) => (normalize_items(&result), true),
             Err(Error::Rpc {
                 code: Some(-32601),
                 ref message,
@@ -181,10 +195,18 @@ impl CodexClient {
                         json!({ "threadId": thread_id, "includeTurns": true }),
                     )
                     .await?;
-                Ok(normalize_turns(&result))
+                (normalize_turns(&result), false)
             }
-            Err(error) => Err(error),
+            Err(error) => return Err(error),
+        };
+        let is_assistant = |row: &&TranscriptRow| row.role == "assistant";
+        let latest_assistant = if newest_first {
+            rows.iter().find(is_assistant)
+        } else {
+            rows.iter().rfind(is_assistant)
         }
+        .map(|row| row.text.clone());
+        Ok(CodexTranscript { rows, latest_assistant })
     }
 
     /// Create a disposable thread and return its id (no turn is run).

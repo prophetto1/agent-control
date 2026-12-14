@@ -124,6 +124,14 @@ fn main() {
                                     "id": "item-4",
                                     "command": "echo hi"
                                 }
+                            },
+                            {
+                                "turnId": "older-turn",
+                                "item": {
+                                    "type": "agentMessage",
+                                    "id": "older-reply",
+                                    "text": "earlier reply"
+                                }
                             }
                         ],
                         "nextCursor": null,
@@ -139,6 +147,14 @@ fn main() {
                     "thread": {
                         "id": request["params"]["threadId"].as_str().unwrap_or("t3"),
                         "turns": [
+                            {
+                                "id": "older-legacy-turn",
+                                "items": [{
+                                    "type": "agentMessage",
+                                    "id": "older-legacy-reply",
+                                    "text": "earlier legacy reply"
+                                }]
+                            },
                             {
                                 "id": "turn-legacy",
                                 "items": [

@@ -19,9 +19,11 @@ async fn lists_threads_and_normalizes_items() {
     assert_eq!(threads[1].id, "t2");
     assert_eq!(threads[1].status, SessionStatus::Idle);
 
-    let rows = client.thread_items("t1", 10).await.unwrap();
+    let transcript = client.thread_transcript("t1", 10).await.unwrap();
+    assert_eq!(transcript.latest_assistant.as_deref(), Some("hello from the fake"));
+    let rows = transcript.rows;
     // Empty reasoning is dropped; user, agent and tool rows survive.
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0].role, "user");
     assert_eq!(rows[0].text, "hello codex");
     assert_eq!(rows[0].key, "item:item-1");
@@ -32,12 +34,13 @@ async fn lists_threads_and_normalizes_items() {
     assert_eq!(rows[2].at_ms, None);
 
     // Legacy threads reject thread/items/list; the adapter hydrates turns instead.
-    let legacy = client.thread_items("t3", 10).await.unwrap();
-    assert_eq!(legacy.len(), 2);
-    assert_eq!(legacy[0].role, "user");
-    assert_eq!(legacy[0].text, "legacy hello");
-    assert_eq!(legacy[1].role, "assistant");
-    assert_eq!(legacy[1].text, "legacy reply");
+    let legacy = client.thread_transcript("t3", 10).await.unwrap();
+    assert_eq!(legacy.latest_assistant.as_deref(), Some("legacy reply"));
+    assert_eq!(legacy.rows.len(), 3);
+    assert_eq!(legacy.rows[1].role, "user");
+    assert_eq!(legacy.rows[1].text, "legacy hello");
+    assert_eq!(legacy.rows[2].role, "assistant");
+    assert_eq!(legacy.rows[2].text, "legacy reply");
 
     let receipt = client.queue_add("t1", "do the thing").await.unwrap();
     assert_eq!(receipt.family, Family::Codex);
