@@ -17,19 +17,23 @@ Receipt { family, target_id, submission_id, status, error? }
 
 `app/` is the Windows companion. It opens a 420×640 resizable **Agent Control** window with a tray icon, the `Ctrl+Alt+H` global toggle, close-to-tray, always-on-top toggle, and a board fed by `hc-core`.
 
-- `app/src-tauri/src/lib.rs` — two background pollers (Hermes every 2s, Codex every 3s) into one cached `Snapshot`; commands `snapshot`, `select_session`, `set_always_on_top`.
+- `app/src-tauri/src/lib.rs` — two background pollers (Hermes every 2s, Codex every 3s) into one cached `Snapshot`. The shell exposes `snapshot`, `select_session`, `set_always_on_top`, and `send_message`.
 - `app/src/Board.tsx` — mixed-family list sorted by last activity, transcript tail, status dots, and `~` for inferred Codex status.
 - Tray menu: Show / Hide / Quit. Left-click toggles. Closing hides; Quit is tray-only.
 - A second launch signals the running instance and toggles the window instead of starting a second app.
 
-Run:
+Build and run from the repository on Windows.
 
-```bash
-cd app
-pnpm install
-pnpm tauri dev                 # development
-pnpm tauri build --debug --no-bundle && ./src-tauri/target/debug/app.exe
+```powershell
+cargo test
+Set-Location app
+pnpm.cmd install
+pnpm.cmd build
+pnpm.cmd tauri build --debug --no-bundle
+& .\src-tauri\target\debug\app.exe
 ```
+
+Use `pnpm.cmd tauri dev` in `app/` for development. The [architecture map](docs/architecture.md) describes the Coordinator and prompt shelf settings interface.
 
 Verified 2026-12-13: window opens at 420×640; 34 live rows from both families; selecting a legacy Codex thread hydrates its transcript through the `thread/read {includeTurns}` fallback; WM_CLOSE hides the window while the process stays alive; relaunching the exe restores it; pin toggles the accent state. `Ctrl+Alt+H` is registered at startup but was not key-injected in this proof.
 
