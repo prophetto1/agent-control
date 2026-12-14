@@ -247,7 +247,8 @@ What the suites assert:
 
 - **`tests/hermes_fake_gateway.rs`** — an in-process WebSocket server implements the documented seam. It asserts that the read path's method list is exactly `session.active_list` and `session.transcript` (no `session.resume`), that both subprotocols are sent on the handshake, and that the send path is a separate connection doing `client.capabilities` → `session.resume` → `prompt.submit`.
 - **`tests/codex_client.rs`** — spawns the fake App Server and asserts thread listing, status inference, item normalization (empty reasoning dropped) and a queue receipt.
-- **`app/src-tauri/src/lib.rs` tests** — assert that a late transcript from a previously selected session is rejected after a selection change, and that the settings schema validates and round-trips.
+- **`tests/hermes_attach_timeout.rs`** — spawns a deliberately slow fake CLI and asserts that `attach` returns a typed timeout instead of hanging; the child is configured with `kill_on_drop`.
+- **`app/src-tauri/src/lib.rs` tests** — assert that a late transcript from a previously selected session is rejected after a selection change, that the settings schema validates and round-trips, and that an invalid `state.json` is quarantined as `state.json.bad` while valid state loads unchanged.
 
 ### Verified during the build
 
@@ -282,9 +283,9 @@ Ordered by dependency, not enthusiasm:
 
 | | Milestone | What it unlocks |
 | --- | --- | --- |
-| 1 | **MCP bridge** (`hc_list`, `hc_read`, `hc_send`, `hc_send_many`, `hc_notify`) | Any Hermes or Codex session can call the board as tools; the Coordinator can pull what it needs instead of receiving sweeps. |
-| 2 | **Coordinator brief + voice loop** | A spoken briefing from the selected session, local Handy-style dictation, KittenTTS Nano 0.8 int8 speech, and a reply routed back through the native adapter. |
-| 3 | **Session lifecycle and aliases** | Start, stop, compact and archive without leaving the panel; stable names for voice targeting. |
+| 1 | **Coordinator brief + voice loop** | A spoken briefing from the selected session, local Handy-style dictation, KittenTTS Nano 0.8 int8 speech, and a reply routed back through the native adapter. The brief uses an app-composed digest; it does not require the MCP bridge. |
+| 2 | **MCP bridge** (`ac_list`, `ac_read`, `ac_send`, `ac_send_many`, `ac_notify`) | Any Hermes or Codex session can call the board as tools; replaces the v0.2 digest. Per-session tokens, Confirm-by-default sends, and a scoped read matrix. |
+| 3 | **Session lifecycle and aliases** | Create and archive where the runtime permits (see the spec capability matrix); stable names for voice targeting. |
 | 4 | **Delta bus with Mute / Digest / Interrupt** | Wake the Coordinator only on meaningful state changes; zero scheduled model calls while everything is quiet. |
 | 5 | **Handoff capsule** | Distill a bloated session into a fresh Hermes or Codex session with goal, decisions, files and blocker intact. |
 | 6 | **Pairs and a two-screen compact chat** | Treat a Hermes + Codex workstream as one unit, with explicit lead and separate-send semantics. |

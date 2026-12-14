@@ -26,6 +26,8 @@ use crate::model::{
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// A CLI that hangs must not stall the poller or a send forever.
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Parsed output of `hermes gateway attach --json`.
 ///
@@ -55,10 +57,21 @@ impl AttachInfo {
 
 /// Mint attach information by running the Hermes CLI.
 pub async fn attach_with(bin: &str) -> Result<AttachInfo, Error> {
-    let out = Command::new(bin)
-        .args(["gateway", "attach", "--json"])
-        .output()
-        .await?;
+    attach_with_timeout(bin, ATTACH_TIMEOUT).await
+}
+
+/// Mint attach information with an explicit timeout. The child is killed when
+/// the timeout fires, so a hung CLI cannot stall the caller.
+pub async fn attach_with_timeout(bin: &str, timeout: Duration) -> Result<AttachInfo, Error> {
+    let out = tokio::time::timeout(
+        timeout,
+        Command::new(bin)
+            .args(["gateway", "attach", "--json"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| Error::Timeout("hermes gateway attach"))??;
     if !out.status.success() {
         return Err(Error::Process {
             command: format!("{bin} gateway attach"),

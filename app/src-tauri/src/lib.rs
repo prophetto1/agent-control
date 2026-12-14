@@ -5,7 +5,7 @@
 //! through one command. Closing hides to tray; Quit is tray-only.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -177,21 +177,62 @@ fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     Ok(())
 }
 
-fn load_app_settings() -> AppSettings {
-    let path = state_path();
-    let Ok(text) = fs::read_to_string(&path) else {
+fn parse_settings(text: &str) -> Result<AppSettings, String> {
+    let settings: AppSettings = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    validate_settings(&settings)?;
+    Ok(settings)
+}
+
+/// Preserve a readable-but-invalid state file before falling back to defaults.
+/// The first bad file is `state.json.bad`; later ones carry a timestamp and
+/// counter so a previous forensic copy is never overwritten.
+fn quarantine_settings(path: &Path) -> Option<PathBuf> {
+    let mut target = path.with_file_name("state.json.bad");
+    if target.exists() {
+        let stamp = now_secs();
+        target = path.with_file_name(format!("state.json.bad.{stamp}"));
+        let mut suffix = 1;
+        while target.exists() {
+            suffix += 1;
+            target = path.with_file_name(format!("state.json.bad.{stamp}.{suffix}"));
+        }
+    }
+    match fs::rename(path, &target) {
+        Ok(()) => Some(target),
+        Err(error) => {
+            eprintln!(
+                "agent-control: could not preserve invalid settings at {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+fn load_app_settings_from(path: &Path) -> AppSettings {
+    let Ok(text) = fs::read_to_string(path) else {
         return AppSettings::default();
     };
-    match serde_json::from_str(&text) {
+    match parse_settings(&text) {
         Ok(settings) => settings,
         Err(error) => {
             eprintln!(
-                "agent-control: ignoring unreadable settings at {}: {error}",
+                "agent-control: ignoring invalid settings at {}: {error}",
                 path.display()
             );
+            if let Some(quarantined) = quarantine_settings(path) {
+                eprintln!(
+                    "agent-control: preserved invalid settings at {}",
+                    quarantined.display()
+                );
+            }
             AppSettings::default()
         }
     }
+}
+
+fn load_app_settings() -> AppSettings {
+    load_app_settings_from(&state_path())
 }
 
 fn save_app_settings(settings: &AppSettings) -> Result<(), String> {
@@ -518,5 +559,84 @@ mod tests {
         invalid.version = 1;
         invalid.prompts[0].families = Some(vec!["other".into()]);
         assert!(validate_settings(&invalid).is_err());
+    }
+
+    fn temp_state_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "agent-control-state-test-{tag}-{}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn invalid_settings_are_quarantined_and_defaulted() {
+        let dir = temp_state_dir("invalid");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(&path, r#"{"version":2,"prompts":[],"coordinator":null}"#).unwrap();
+
+        let settings = load_app_settings_from(&path);
+
+        assert_eq!(settings.version, 1);
+        assert!(settings.prompts.is_empty());
+        assert!(settings.coordinator.is_none());
+        assert!(!path.exists());
+        let bad = dir.join("state.json.bad");
+        assert!(bad.exists());
+        assert!(fs::read_to_string(&bad).unwrap().contains("\"version\":2"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_coordinator_is_quarantined_and_defaulted() {
+        let dir = temp_state_dir("invalid-coordinator");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(
+            &path,
+            r#"{"version":1,"prompts":[],"coordinator":"bogus"}"#,
+        )
+        .unwrap();
+
+        let settings = load_app_settings_from(&path);
+
+        assert_eq!(settings.version, 1);
+        assert!(settings.coordinator.is_none());
+        assert!(!path.exists());
+        assert!(dir.join("state.json.bad").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn valid_settings_load_without_quarantine() {
+        let dir = temp_state_dir("valid");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let settings = AppSettings {
+            version: 1,
+            prompts: vec![PromptSlot {
+                id: "slot-1".into(),
+                text: "brief the board".into(),
+                label: None,
+                families: None,
+            }],
+            coordinator: Some("hermes:h1".into()),
+        };
+        fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+
+        let loaded = load_app_settings_from(&path);
+
+        assert_eq!(loaded.prompts.len(), 1);
+        assert_eq!(loaded.prompts[0].text, "brief the board");
+        assert_eq!(loaded.coordinator.as_deref(), Some("hermes:h1"));
+        assert!(path.exists());
+        assert!(!dir.join("state.json.bad").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

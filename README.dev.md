@@ -17,7 +17,8 @@ Receipt { family, target_id, submission_id, status, error? }
 
 `app/` is the Windows companion. It opens a 420×640 resizable **Agent Control** window with a tray icon, the `Ctrl+Alt+H` global toggle, close-to-tray, always-on-top toggle, and a board fed by `hc-core`.
 
-- `app/src-tauri/src/lib.rs` — two background pollers (Hermes every 2s, Codex every 3s) into one cached `Snapshot`. The shell exposes `snapshot`, `select_session`, `set_always_on_top`, and `send_message`.
+- `app/src-tauri/src/lib.rs` — two background pollers (Hermes every 2s, Codex every 3s) into one cached `Snapshot`. The shell exposes `snapshot`, `select_session`, `set_always_on_top`, `send_message`, `get_app_state`, and `set_app_state`.
+- State loads through `get_app_state`; a readable-but-invalid `state.json` is preserved as `state.json.bad` (or a timestamped copy) and defaults are used, so a schema mismatch cannot disable the settings UI.
 - `app/src/Board.tsx` — mixed-family list sorted by last activity, transcript tail, status dots, and `~` for inferred Codex status.
 - Tray menu: Show / Hide / Quit. Left-click toggles. Closing hides; Quit is tray-only.
 - A second launch signals the running instance and toggles the window instead of starting a second app.
@@ -59,7 +60,7 @@ OSS components evaluated for the next swaps: `lucide-react` (adopted), `cmdk` (C
 
 ## Hermes adapter
 
-- Attach: `hermes gateway attach --json` -> `{url, protocols, ticket, state}`.
+- Attach: `hermes gateway attach --json` -> `{url, protocols, ticket, state}`. The command is bounded by a 30-second timeout; the child is killed on timeout, so a hung CLI becomes a family error instead of blocking the poller.
 - Connect: WebSocket with both subprotocols; wait for `gateway.ready`.
 - Read: `session.active_list` + `session.transcript {limit, order:"latest"}` on one connection. **Never** calls `session.resume`, so it never attaches a viewer.
 - Send: separate short-lived connection -> `client.capabilities {server_requests:true}` -> `session.resume` -> `prompt.submit` -> close.
@@ -86,6 +87,7 @@ cargo test
 
 - `tests/hermes_fake_gateway.rs` — an in-process WebSocket server implements the documented seam and asserts the read path's method list is exactly `session.active_list`, `session.transcript` (no resume), the subprotocol header carries both protocols, and the send path is a separate connection doing `client.capabilities`, `session.resume`, `prompt.submit`.
 - `tests/codex_client.rs` — spawns `src/bin/fake_app_server.rs` and asserts thread listing, status inference, item normalization (empty reasoning dropped), and a queue receipt.
+- `tests/hermes_attach_timeout.rs` — spawns `src/bin/fake_slow_cli.rs` and asserts the attach timeout returns `Error::Timeout`; the command sets `kill_on_drop` so a hung child is terminated.
 
 ## Live read-only run
 

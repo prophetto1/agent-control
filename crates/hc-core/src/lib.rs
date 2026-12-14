@@ -10,7 +10,8 @@ pub mod model;
 
 pub use codex::{CodexClient, queue_message_cli};
 pub use hermes::{
-    AttachInfo, HermesClient, attach, attach_with, send_message, send_message_with_bin,
+    AttachInfo, HermesClient, attach, attach_with, attach_with_timeout, send_message,
+    send_message_with_bin,
 };
 pub use model::{
     Family, Receipt, ReceiptStatus, SessionRow, SessionStatus, StatusSource, TranscriptRow,
