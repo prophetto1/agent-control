@@ -1,4 +1,4 @@
-//! Shared row model for the Hermes Control board.
+//! Shared row model for the Agent Control board.
 //!
 //! One shape covers both agent families. The only asymmetry the UI must render
 //! is `status_source`: Hermes reports `working`/`idle` authoritatively, while a

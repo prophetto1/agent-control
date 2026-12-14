@@ -1,7 +1,3 @@
-# Tauri + React + Typescript
+# Agent Control desktop app
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
-
-## Recommended IDE Setup
-
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+The desktop app uses Tauri, React, TypeScript, and Vite. See the [developer notes](../README.dev.md) for setup and transport verification.

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Hermes Control",
+  "productName": "Agent Control",
   "version": "0.1.0",
-  "identifier": "com.jonwc.hermescontrol",
+  "identifier": "com.jonwc.agentcontrol",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -10,10 +10,13 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "appDirectoriesOverride": {
+      "localData": "$LOCALDATA/com.jonwc.hermescontrol"
+    },
     "windows": [
       {
         "label": "main",
-        "title": "Hermes Control",
+        "title": "Agent Control",
         "width": 420,
         "height": 640,
         "minWidth": 320,

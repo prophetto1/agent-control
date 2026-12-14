@@ -1,7 +1,6 @@
-# Hermes Control — core transport
+# Agent Control developer notes
 
-Status: transport module lane, spike stage. Not the Tauri shell.
-Plan of record: `C:/Work/LIBRARY/projects/kai-chattr/plans/2026-12-13-hermes-control-satellite-v1.md` (v1 is stale; see the project README).
+Integration scope is recorded in [Work Order 01](docs/2026-12-13-codex-work-order-01.md).
 Transport evidence: `C:/Work/LIBRARY/projects/kai-chattr/evidence/2026-12-13-transport-probe/`.
 
 ## What this crate is
@@ -16,10 +15,10 @@ Receipt { family, target_id, submission_id, status, error? }
 
 ## Desktop shell (Tauri 2)
 
-`app/` is the Windows companion: a 420×640 resizable window titled **Hermes Control** with a tray icon, `Ctrl+Alt+H` global toggle, close-to-tray, always-on-top toggle, and a read-only board fed by `hc-core`.
+`app/` is the Windows companion. It opens a 420×640 resizable **Agent Control** window with a tray icon, the `Ctrl+Alt+H` global toggle, close-to-tray, always-on-top toggle, and a board fed by `hc-core`.
 
 - `app/src-tauri/src/lib.rs` — two background pollers (Hermes every 2s, Codex every 3s) into one cached `Snapshot`; commands `snapshot`, `select_session`, `set_always_on_top`.
-- `app/src/App.tsx` — mixed-family list sorted by last activity, transcript tail, status dots, `inferred` badge for Codex.
+- `app/src/Board.tsx` — mixed-family list sorted by last activity, transcript tail, status dots, and `~` for inferred Codex status.
 - Tray menu: Show / Hide / Quit. Left-click toggles. Closing hides; Quit is tray-only.
 - A second launch signals the running instance and toggles the window instead of starting a second app.
 

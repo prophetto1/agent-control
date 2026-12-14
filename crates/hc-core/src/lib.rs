@@ -1,4 +1,4 @@
-//! Hermes Control core: transport adapters for Hermes sessions and Codex threads.
+//! Agent Control core: transport adapters for Hermes sessions and Codex threads.
 //!
 //! The crate is deliberately a **view and remote control**, not a scheduler:
 //! it reads live transcripts and sends one turn at a time through each runtime's

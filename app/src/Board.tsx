@@ -254,7 +254,7 @@ export default function Board() {
       <header className="topbar">
         <span className="brand">
           <Activity size={12} />
-          <b>Hermes Control</b>
+          <b>Agent Control</b>
         </span>
         <button
           className={`icon ${pinned ? "on" : ""}`}

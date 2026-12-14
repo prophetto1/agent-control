@@ -1,4 +1,4 @@
-//! Hermes Control — Tauri shell.
+//! Agent Control — Tauri shell.
 //!
 //! The window is a view over `hc-core`: two background pollers keep a cached
 //! board of Hermes sessions and Codex threads, and the webview reads the cache
@@ -248,7 +248,7 @@ pub fn run() {
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .tooltip("Hermes Control")
+                .tooltip("Agent Control")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
@@ -297,5 +297,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running Hermes Control");
+        .expect("error while running Agent Control");
 }

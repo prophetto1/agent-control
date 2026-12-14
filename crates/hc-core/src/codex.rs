@@ -70,7 +70,7 @@ impl CodexClient {
             "initialize",
             json!({
                 "clientInfo": {
-                    "name": "hermes-control",
+                    "name": "agent-control",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
                 "capabilities": { "experimentalApi": true }
