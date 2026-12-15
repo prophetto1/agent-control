@@ -10,6 +10,9 @@ use tokio::{
     net::TcpListener,
 };
 
+#[path = "../pilot/mod.rs"]
+mod pilot;
+
 #[tokio::main]
 async fn main() -> ExitCode {
     if let Err(code) = run().await {
@@ -24,7 +27,18 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), &'static str> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some("--data-dir".as_ref()) {
+    let mode = args.next();
+    if mode.as_deref() == Some("pilot".as_ref()) {
+        let config = args
+            .next()
+            .map(PathBuf::from)
+            .ok_or("expected_pilot_config")?;
+        if args.next().is_some() {
+            return Err("unexpected_argument");
+        }
+        return pilot::run(&config).await;
+    }
+    if mode.as_deref() != Some("--data-dir".as_ref()) {
         return Err("expected_data_dir");
     }
     let path = args.next().map(PathBuf::from).ok_or("expected_data_dir")?;

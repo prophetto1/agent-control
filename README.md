@@ -179,6 +179,27 @@ pnpm tauri build --debug --no-bundle
 
 There is no signed installer or release yet. The app needs at least one runtime on `PATH`; a missing runtime shows an error banner for that family without breaking the other.
 
+### Run the optional session inbox pilot
+
+Build the desktop as above and run `cargo build -p amsd` from the repository root. The pilot supervisor uses one existing thread created under a dedicated Codex home outside the system temp directory and one controlled Hermes ACP session. Use absolute paths to the installed runtime executables, the built desktop, and the pilot directories in a local `pilot.json` file.
+
+```json
+{
+  "data_dir": "C:/Pilot/inbox-data",
+  "desktop": "C:/Source/agent-control/app/src-tauri/target/debug/app.exe",
+  "codex": "C:/Runtimes/codex.exe",
+  "codex_home": "C:/Pilot/codex",
+  "codex_thread": "replace-with-the-controlled-thread-uuid",
+  "hermes": "C:/Runtimes/hermes.exe",
+  "hermes_home": "C:/Pilot/hermes",
+  "working_dir": "C:/Pilot/work"
+}
+```
+
+Run `./target/debug/amsd.exe pilot C:/Pilot/pilot.json`. Configure the two runtimes in their own profiles. Use `codex <prompt>` and `hermes <prompt>` to run controlled turns. Open **Inbox → Requests** to approve or deny exact sends. A recipient turn can call `ams_inbox` and `ams_read`. **History** shows when the message was sent, fetched, and verified as received.
+
+Close the pilot window and type `open` to reopen it, or `restart` to restart the local service and test that queued messages survive. Type `quit` to revoke the pilot bindings and stop the service. The SQLite store stays in `data_dir`. Launch `app.exe` normally to use the standard board.
+
 ## Using Agent Control
 
 1. **Launch it.** Agent Control starts in the tray. The board populates from whichever runtimes are available.
@@ -328,7 +349,7 @@ It coordinates two runtime families. Naming it after one of them aged badly with
 
 - The Hermes attach ticket is a single-use credential. It is never logged, stored in a row, or exposed to the webview; every connection mints a fresh one.
 - No secrets are committed to the repository. Provider credentials stay in the agents' own stores.
-- The webview can invoke only the commands registered in the Tauri handler: `snapshot`, `select_session`, `set_always_on_top`, `send_message`, `get_app_state`, `set_app_state`.
+- The Tauri handler provides board commands and opt-in inbox commands. The inbox owner capability stays in the native desktop process. Session capabilities reach the bound MCP shims and can request a send for the owner to review.
 - Messages are sent under the agents' existing permissions and approval policies. Agent Control does not auto-approve, bypass, or escalate them.
 - The app is local-only: no telemetry, no cloud sync, no remote server.
 

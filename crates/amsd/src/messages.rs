@@ -242,7 +242,7 @@ impl Context<'_> {
                 .ok_or_else(|| invalid("inbox_address_required"))?;
             let inbox = self.find_address(address)?.ok_or_else(missing)?;
             let enrolled: bool = self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM bindings WHERE inbox_id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM bindings WHERE inbox_id = ?1 OR peer_id = ?1)",
                 [inbox],
                 |r| r.get(0),
             )?;

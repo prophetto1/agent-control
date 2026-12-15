@@ -13,7 +13,9 @@ use hc_core::{CodexClient, HermesClient, SessionRow, TranscriptRow, attach_with}
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+
+mod inbox;
 
 #[derive(Default)]
 struct Board {
@@ -313,6 +315,7 @@ fn toggle_window(app: &tauri::AppHandle) {
         } else {
             let _ = window.show();
             let _ = window.set_focus();
+            let _ = window.emit("inbox-reopened", ());
         }
     }
 }
@@ -423,12 +426,20 @@ async fn codex_loop(board: Arc<Mutex<Board>>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let board = Arc::new(Mutex::new(Board::default()));
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let pilot = inbox::Pilot::start();
+    let pilot_enabled = pilot.enabled();
+    let mut builder = tauri::Builder::default();
+    let mut window_state = tauri_plugin_window_state::Builder::default();
+    if pilot_enabled {
+        window_state = window_state.with_filename(".inbox-pilot-window-state.json");
+    } else {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             toggle_window(app);
-        }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        }));
+    }
+
+    builder
+        .plugin(window_state.build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -439,12 +450,17 @@ pub fn run() {
                 .build(),
         )
         .manage(BoardHandle(board.clone()))
+        .manage(pilot)
         .setup(move |app| {
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
             // The renamed app has its own instance ID. An older copy may still
             // own the shortcut, so the tray must remain available.
             board.lock().unwrap().shortcut_available =
-                app.global_shortcut().register("ctrl+alt+h").is_ok();
+                !pilot_enabled && app.global_shortcut().register("ctrl+alt+h").is_ok();
+
+            if pilot_enabled && let Some(window) = app.get_webview_window("main") {
+                window.set_title("Agent Control · Inbox pilot")?;
+            }
 
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>)?;
@@ -455,12 +471,13 @@ pub fn run() {
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .tooltip("Agent Control")
+                .tooltip(if pilot_enabled { "Agent Control · Inbox pilot" } else { "Agent Control" })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
                             let _ = window.set_focus();
+                            let _ = window.emit("inbox-reopened", ());
                         }
                     }
                     "hide" => {
@@ -497,12 +514,24 @@ pub fn run() {
             set_always_on_top,
             send_message,
             get_app_state,
-            set_app_state
+            set_app_state,
+            inbox::inbox_pilot,
+            inbox::inbox_pending_confirmations,
+            inbox::inbox_confirmation,
+            inbox::inbox_decide,
+            inbox::inbox_messages,
+            inbox::inbox_trail
         ])
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+        .on_window_event(move |window, event| {
+            match event {
+                WindowEvent::CloseRequested { api, .. } if !pilot_enabled => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                WindowEvent::Focused(true) if pilot_enabled => {
+                    let _ = window.emit("inbox-reopened", ());
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

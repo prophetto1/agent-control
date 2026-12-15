@@ -23,6 +23,21 @@ pub struct Address {
     pub session_ref: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrolledSession {
+    pub address: Address,
+    pub label: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopStartup {
+    pub port: u16,
+    pub owner: String,
+    pub sessions: Vec<EnrolledSession>,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reserve {
@@ -109,6 +124,7 @@ pub enum Basis {
     TurnEvidence,
 }
 
+#[cfg(feature = "service")]
 impl Basis {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -128,6 +144,7 @@ pub struct Receipt {
     pub evidence_digest: String,
 }
 
+#[cfg(feature = "service")]
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {

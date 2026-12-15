@@ -79,6 +79,9 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&impl Serialize>,
     ) -> Result<Value, ApiError> {
+        if !route.starts_with("/v1/") {
+            return Err(ApiError::unavailable());
+        }
         let mut req = self
             .http
             .request(method, format!("http://127.0.0.1:{}{route}", self.port))

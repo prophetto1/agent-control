@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppState, type Family, type PromptSlot } from "./useAppState";
+import InboxPilotEntry from "./InboxPilot";
 import "./styles.css";
 
 type Status = "working" | "idle" | "unknown";
@@ -350,6 +351,8 @@ export default function Board() {
           C <b>{codexCount}</b>
         </button>
       </nav>
+
+      <InboxPilotEntry />
 
       {(snap?.hermes_error || snap?.codex_error || settingsError) && (
         <div className="banner">

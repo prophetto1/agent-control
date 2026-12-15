@@ -97,6 +97,7 @@ pub async fn attach() -> Result<AttachInfo, Error> {
 pub struct HermesClient {
     ws: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
     next_id: u64,
+    notifications: Option<std::collections::VecDeque<Value>>,
 }
 
 impl HermesClient {
@@ -117,7 +118,11 @@ impl HermesClient {
         let (ws, _resp) = connect_async(request)
             .await
             .map_err(|e| Error::Ws(e.to_string()))?;
-        let mut client = Self { ws, next_id: 0 };
+        let mut client = Self {
+            ws,
+            next_id: 0,
+            notifications: None,
+        };
         client.wait_ready().await?;
         Ok(client)
     }
@@ -181,6 +186,16 @@ impl HermesClient {
                 continue;
             };
             if value.get("id").and_then(Value::as_i64) != Some(id as i64) {
+                if value["method"] == "event"
+                    && let Some(events) = &mut self.notifications
+                {
+                    if events.len() >= 1024 {
+                        return Err(Error::Protocol(
+                            "controlled turn event buffer overflow".into(),
+                        ));
+                    }
+                    events.push_back(value["params"].clone());
+                }
                 continue;
             }
             if let Some(err) = value.get("error") {
@@ -196,6 +211,37 @@ impl HermesClient {
             }
             return Ok(value.get("result").cloned().unwrap_or(Value::Null));
         }
+    }
+
+    /// Enable buffering when this connection owns a bounded turn.
+    pub fn capture_turn_events(&mut self) {
+        self.notifications = Some(std::collections::VecDeque::new());
+    }
+
+    /// Return the next runtime event, including any that preceded an RPC reply.
+    pub async fn next_turn_event(&mut self, wait: Duration) -> Result<Option<Value>, Error> {
+        if let Some(event) = self
+            .notifications
+            .as_mut()
+            .and_then(|events| events.pop_front())
+        {
+            return Ok(Some(event));
+        }
+        tokio::time::timeout(wait, async {
+            while let Some(frame) = self.ws.next().await {
+                let frame = frame.map_err(|error| Error::Ws(error.to_string()))?;
+                if let Some(value) = message_json(&frame)
+                    && value["method"] == "event"
+                {
+                    return Ok(Some(value["params"].clone()));
+                }
+            }
+            Err(Error::Protocol(
+                "gateway closed during the controlled turn".into(),
+            ))
+        })
+        .await
+        .unwrap_or(Ok(None))
     }
 
     /// Read-only live session list.
