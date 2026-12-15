@@ -3,13 +3,14 @@
 | | |
 | --- | --- |
 | **Document** | Agent Control technical specification |
-| **Version** | 1.0 — revised after review (correction pass 2026-12-14; no version 2) |
+| **Version** | 1.0 — revised after review and owner amendment (correction pass and 16:15 amendment 2026-12-14; no version 2) |
 | **Date** | 2026-12-13; revised 2026-12-14 (America/Phoenix) |
 | **Owner** | Jon (prophetto1) |
 | **Author** | Hermes Agent |
 | **Reviewer** | Independent review: Hermes Agent (review session), 2026-12-14, `docs/2026-12-14-agent-control-specification-v1-review.md`; Codex (Kodak session) re-review pending |
+| **Owner amendment** | 2026-12-14 16:15 Phoenix — `C:/Work/LIBRARY/projects/agent-control/decisions/2026-12-14-agent-control-review-decisions-v1.md#december-14-governing-amendment` (supersedes the earlier C3/C4 decisions; specifies C1/C5/S18 follow-ups) |
 | **Repository** | https://github.com/prophetto1/agent-control (MIT) |
-| **Status** | Reviewed draft. **Implemented** means shipped and reconciled with code and tests at the correction pass; **Planned** means design commitment, not shipped; **Open defect** means current behaviour differs and is tracked in Appendix E. All 41 review findings are dispositioned in Appendix E. |
+| **Status** | Reviewed draft. **Implemented** means shipped and reconciled with code and tests at the correction pass; **Planned** means design commitment, not shipped; **Open defect** means current behaviour differs and is tracked in Appendix E. All 41 review findings are dispositioned in Appendix E, and the 2026-12-14 16:15 owner amendment is incorporated in this revision. C5 hardening and S18 are separate follow-up commits after publication `2ca38d2` and remain pending. |
 
 ---
 
@@ -77,7 +78,7 @@ Agent Control addresses the locating problem with the smallest surface that solv
 | --- | --- | --- |
 | **v0.1** | Board, transcript tail, fan-out, receipts, Coordinator mark/preview, prompt shelf, native settings, 420 px density | **Implemented** (exceptions in §22) |
 | **v0.2** | Local speech: toggle push-to-talk, Parakeet STT, KittenTTS playback, barge-in, and the app-composed spoken Coordinator brief (`§10.2`; **no MCP bridge required**) | Planned |
-| **v0.3** | MCP bridge: `ac-mcp` stdio shim plus `ac_list`, `ac_read`, `ac_send`, `ac_send_many`, `ac_notify`; per-session tokens; confirmation and auto-send grants; audit; rate limits. The bridge **replaces** the v0.2 digest read path | Planned |
+| **v0.3** | MCP bridge: `ac-mcp` stdio shim plus `ac_list`, `ac_read`, `ac_send`, `ac_send_many`, `ac_notify`; revocable per-session tokens; owner-authorized reads; human confirmation for every free-text send; **zero auto-send grants in v0.3** (named-action grants only where needed); audit; rate limits. The bridge **replaces** the v0.2 digest read path | Planned |
 | **v0.4** | Session lifecycle as defined by the capability matrix (`§14.1`), aliases | Planned |
 | **v1.0** | Delta bus (Mute/Digest/Interrupt), standing orders, handoff capsule, installer, signed release | Planned |
 
@@ -88,7 +89,7 @@ Agent Control addresses the locating problem with the smallest surface that solv
 | Board, read, send, receipts, Coordinator mark, shelf, settings | v0.1 | Hermes gateway attach; Codex app-server and queue CLI | Implemented |
 | Toggle push-to-talk, STT, TTS, barge-in | v0.2 | Local models; Q5 TTS packaging; playback engine selection | Independent of the bridge |
 | Spoken Coordinator brief | v0.2 | `§10.2` app-composed digest contract | The app sends one prompt; the Coordinator does not call the bridge |
-| MCP bridge tools | v0.3 | `ac-mcp` stdio shim, loopback bearer token, per-session tokens, scope matrix, confirmation tokens | Replaces the v0.2 digest; see D17–D21 |
+| MCP bridge tools | v0.3 | `ac-mcp` stdio shim, loopback bearer token, revocable per-session tokens, owner-authorized read scope, confirmation tokens | Replaces the v0.2 digest; see D17–D21 and D24 (16:15 amendment) |
 | Lifecycle verbs and aliases | v0.4 | Capability matrix (`§14.1`); Q6 for Hermes create; state v2 for aliases | Codex create/archive; Hermes create pending Q6 |
 | Delta bus, squelch, standing orders | v1.0 | Watched-session tail observation (`§15.1`); bridge; state v2 | No scheduled model calls while quiet |
 | Handoff capsule | v1.0 | Bridge primitives; create/archive where the matrix permits | Source archive is not available for Hermes |
@@ -297,7 +298,7 @@ A fresh App Server reports every stored thread `notLoaded`, with `turns: []`; on
 
 ### 8.1 `state.json` v1 (implemented)
 
-Path: `%APPDATA%\agent-control\state.json`, resolved through the Tauri path resolver (D22). If the resolver fails, the app fails closed: settings are unavailable with a visible error and no state is written to the process working directory. The current v0.1 code still reads `APPDATA` and falls back to `.` when it is unset (S18; implementation pending, Appendix E).
+Path: `%APPDATA%\agent-control\state.json`, resolved as `app.path().data_dir()?.join("agent-control")` (D22/16:15 amendment). If resolution fails, the app fails closed: settings are unavailable with a visible error and no state is written to the process working directory. The current v0.1 code still reads `APPDATA` and falls back to `.` when it is unset; S18 is a separate follow-up commit after `2ca38d2` (implementation pending, Appendix E).
 
 ```json
 {
@@ -317,7 +318,8 @@ Path: `%APPDATA%\agent-control\state.json`, resolved through the Tauri path reso
 Rules:
 
 - `version` MUST be `1`. On load the file is parsed **and validated** with the same rules as on write. Unknown versions and malformed settings are invalid (C5).
-- A readable-but-invalid file is **quarantined**: renamed to `state.json.bad`; if that exists, to `state.json.bad.<epoch-seconds>` with a numeric suffix so an earlier forensic copy is never overwritten. Defaults are returned and the path is logged to stderr (C5/D15).
+- A readable-but-invalid file is **quarantined**: renamed to `state.json.bad`; if that exists, to `state.json.bad.<epoch-seconds>` with a numeric suffix so an earlier forensic copy is never overwritten. On successful quarantine, defaults are returned and the path is logged to stderr (C5/D15).
+- **Quarantine failure (C5/16:15 amendment):** if the quarantine rename cannot be performed, the app MUST show the settings path and the error, MUST block all settings writes so a later save cannot overwrite the original file, and MUST offer an explicit **Retry** action that re-checks the file and attempts the quarantine again. Only a successful quarantine preserves the original and lets the app load defaults. The correction pass at `2ca38d2` logs the error but still returns defaults; this hardening is a separate follow-up commit with targeted tests.
 - A missing file, or a file that cannot be read at all, falls back to defaults; the settings UI initializes usable in both cases.
 - `coordinator` MUST be `hermes:<id>` or `codex:<id>`, or `null`.
 - Prompt ids are 1–128 **UTF-8 bytes** (M4); text ≤ 8 KiB; at most 64 slots; `families` ⊆ {`hermes`,`codex`}.
@@ -336,7 +338,7 @@ On first run the webview hook:
 3. records `ac.appState.migrated`;
 4. falls back to WebView storage only when the Tauri command is unavailable (browser build).
 
-Native state initialization is always a valid v1 object: a missing, unreadable, or quarantined file yields validated defaults, so the hook no longer receives an invalid object and does not throw (C5). A transport-level failure of `get_app_state` itself still leaves the settings controls disabled with the error banner for that session (current hook behaviour; tracked improvement, not part of C5).
+Native state initialization is always a valid v1 object: a missing, unreadable, or successfully quarantined file yields validated defaults, so the hook no longer receives an invalid object and does not throw (C5). If quarantine fails, the hook receives an error state carrying the settings path and error, the settings controls are disabled with writes blocked, and an explicit **Retry** action is offered (C5/16:15 amendment). A transport-level failure of `get_app_state` itself still leaves the settings controls disabled with the error banner for that session.
 
 **WebView profile retention (M11):** the product identifier is `com.jonwc.agentcontrol`, but `tauri.conf.json` sets `appDirectoriesOverride.localData` to `%LOCALAPPDATA%\com.jonwc.hermescontrol` so the existing WebView profile (window state, legacy prompts) survives the rename. This is a deliberate migration aid; revisit before v1.0.
 
@@ -447,12 +449,12 @@ The Coordinator is the voice persona and summarizer, not a second source of trut
 **v0.2 — app-composed brief (no bridge; C1 option (b), S10, D17)**
 
 - v0.2 has **no** MCP bridge. A "Brief me" action composes a bounded digest from the cached board and sends it to the Coordinator as **one prompt** through the normal send path (`prompt.submit` for Hermes, `codex queue` for stored Codex threads).
-- The digest contains metadata only (no transcript bodies): a header, the request id, an instruction, and up to 40 rows (one line each: family, short id, title truncated to 80 chars, status, age, `message_count` where supplied). Total is bounded by the 8 KiB send limit.
+- The digest contains metadata only (no transcript bodies): a header with a timestamp for the cached board snapshot, the request id, an instruction, and up to 40 rows (one line each: family, short id, title truncated to 80 chars, status, age, `message_count` where supplied). Total is bounded by the 8 KiB send limit.
 - **Request id and marker.** Every request mints a UUID and includes `[ac-brief:<uuid>]` in the prompt with the instruction: "Reply with a spoken brief of at most 120 words and begin your reply with `[ac-brief:<uuid>]`."
-- **Correlation contract (Q11 resolved):**
-  1. Before sending, the app records the Coordinator's current tail baseline (row keys) and, for Hermes, `message_count`.
-  2. While the request is in flight, the shell reads the Coordinator's 40-row tail on each poll even when the Coordinator is not the selected session (read-only; Hermes `session.transcript` does not resume; Codex `thread/items/list` or the legacy `thread/read`).
-  3. A reply is accepted only if it is a **new assistant row** after the baseline **and** its text begins with `[ac-brief:<uuid>]`. The first match wins; later rows are ignored for this request.
+- **Correlation contract (Q11 resolved; 16:15 amendment):**
+  1. Before sending, the app records the selected Coordinator session and its current tail baseline (row keys) and, for Hermes, `message_count`. The request is bound to that Coordinator session.
+  2. While the request is in flight, the shell reads that Coordinator's 40-row tail on each poll even when the Coordinator is not the selected session (read-only; Hermes `session.transcript` does not resume; Codex `thread/items/list` or the legacy `thread/read`).
+  3. A reply is accepted and played only if it comes from the selected Coordinator session, is a **new assistant row** after the baseline, **and** its text begins with `[ac-brief:<uuid>]` matching both the outstanding request ID and that Coordinator. The first match wins; later rows are ignored for this request. A reply from another session is ignored and never played.
   4. There is **no fallback to unmarked rows**. An unrelated assistant message is never spoken as the brief.
   5. The marker is stripped before playback; the remainder is spoken.
 - **Busy state.** One brief at a time. A second "Brief me" while one is in flight returns Busy. If the Coordinator is Hermes and its authoritative status is `working`, return Busy without sending. If the Coordinator is Codex and its inferred status is `~working`, the send is allowed (it may queue) and the UI labels it "possibly busy"; correlation still requires the marker. Unknown status is allowed.
@@ -543,23 +545,23 @@ The Coordinator is the voice persona and summarizer, not a second source of trut
 
 | Tool | Input | Output | Class |
 | --- | --- | --- | --- |
-| `ac_list` | `family?`, `limit?` | rows within caller scope: family, id, title, status, status_source, model, last_active, message_count | Scoped read |
-| `ac_read` | `family`, `id`, `limit?` (≤ 100) | last ≤ 100 transcript rows + latest assistant, within caller scope | Scoped read |
-| `ac_send` | `family`, `id`, `text`, `reason` (required) | receipt | **Confirm-by-default**; auto-send only with a human UI grant for this caller + target |
-| `ac_send_many` | `targets[]` (2–8), `text`, `reason` (required) | receipts[] | **Always Confirm** (no auto-send grant) |
+| `ac_list` | `family?`, `limit?` | only rows authorized for the caller: family, id, title, status, status_source, model, last_active, message_count | Scoped read; authorization-filtered |
+| `ac_read` | `family`, `id`, `limit?` (≤ 100) | last ≤ 100 transcript rows + latest assistant, only for a session the caller is authorized to read (Coordinator: owner-authorized sessions; Worker: own transcript + explicitly shared summaries) | Scoped read |
+| `ac_send` | `family`, `id`, `text`, `reason` (required) | receipt | **Always Confirm** in v0.3 (zero auto-send grants); named-action grants only where needed and fully bound |
+| `ac_send_many` | `targets[]` (2–8), `text`, `reason` (required) | receipts[] | **Always Confirm**; every destination checked against caller scope |
 | `ac_notify` | `text`, `level?` | ack | Scoped; allowed for Coordinator and Worker, denied for Unknown |
 
 - `reason` is required on every bridge send (`ac_send`, `ac_send_many`): 1–500 characters, non-blank; missing or blank is denied.
 - Text limit: 8 KiB per call.
 - **Advisory classes (C3/D18):** Rust classifies every send text deterministically as an advisory label. The classes are shell/terminal invocation, git mutation (push/reset/rebase/merge/force), file deletion, package installation, credential/secret access or change, network publication/deploy, and oversize (> 4 KiB). The class is shown on the confirmation card and recorded in the audit entry. It is **advisory only**; it never authorizes or blocks a call (the gate is the confirmation policy below).
-- **Scope:** every tool checks the caller's class and token scope (`§13.5`). Unknown or absent caller token is denied for every tool.
+- **Scope:** every tool checks the caller's class and token scope (`§13.5`); `ac_list` returns only authorized rows, `ac_read` requires per-session authorization, and `ac_send_many` checks every destination against the caller's scope. Unknown or absent caller token is denied for every tool.
 - Rate limits: 20 sends/minute and 120 reads/minute per app instance; excess returns a retry-after error.
 - Every call writes an audit record (`§8.3`), including caller, token id, reason, advisory class, and result.
 
 ### 13.3 Risk classes and confirmation
 
-- **Every bridge send is Confirm-by-default (D18).** Neither `ac_send` nor `ac_send_many` executes without either (a) a visible confirmation card in the UI accepted by the human, or (b) a stored auto-send grant created by a human UI action for the exact caller + target.
-- **Auto-send grants:** single-target `ac_send` only. A grant is created or revoked only in the UI, stored in state v2 `bridgeGrants`, and applies only to the exact `(caller token id, target family + id)`. The bridge and the model cannot create a grant. Grants are revoked when the caller token rotates or the target is archived or changes identity. `ac_send_many` is always Confirm.
+- **Every free-text bridge send requires human confirmation (D18 as amended 16:15).** Neither `ac_send` nor `ac_send_many` executes without a visible confirmation card in the UI accepted by the human. There is no general auto-send path for arbitrary text.
+- **v0.3 ships with zero auto-send grants.** Add named actions only where users need them. Each named-action grant fixes the caller token id, the exact target, the named action, the approved payload (stored as its SHA-256 digest), and an expiry. A grant is created or revoked only by a human UI action, stored in state v2 `bridgeGrants`; the bridge and the model cannot create a grant. Grants are revoked when the caller token rotates or is revoked, the target is archived or changes identity, or the expiry passes. `ac_send_many` is always human-confirmed.
 - **Confirmation token:** issued by the app only after the user accepts a confirmation card. It is single-use and bound to the tool, the exact target(s), the caller token id, the SHA-256 of the exact text, and an expiry (120 s). The shim must present it; the app rejects a missing, mismatched, expired, or replayed token.
 - **Confirmation card:** names the exact target(s), the tool, a preview of the exact text (scrollable, full text), the reason, and the advisory class(es). It never auto-executes on a timeout; expiry becomes Denied.
 - **Idempotency:** a confirmation/request id makes a double "Go" a no-op; a replayed token against a different target is rejected.
@@ -575,15 +577,16 @@ The Coordinator is the voice persona and summarizer, not a second source of trut
 
 - MCP carries no caller identity. The app mints **per-session tokens**; each token id is bound in app state to one `(family, session id, class)`. The shim presents its session token; a model-supplied `caller` field is ignored (C4/D19).
 - **Enrollment requirement:** the v0.3 launch integration must inject the session token into the session's `ac-mcp` launch environment for both runtimes before the bridge is enabled for that session. A session with no token, an unknown token, or a token whose class cannot be determined is **Unknown** and is denied every tool. There is no shared-token fallback that grants access.
-- The Coordinator class is granted only when the human marks that session Coordinator; other enrolled sessions are Worker; revoking the mark downgrades or denies on the next call.
+- The Coordinator class is granted only when the human marks that session Coordinator; other enrolled sessions are Worker; revoking the mark downgrades or denies on the next call. Per-session tokens are revocable; revocation denies subsequent calls immediately.
+- **Owner-authorized read scope (C4/16:15 amendment):** `ac_list` shows only rows authorized for the caller; `ac_read` requires owner authorization for each session the Coordinator can read. Workers can read their own transcript and explicitly shared summaries, and can send only to their assigned destination. Each `ac_send_many` destination is checked against the caller's scope.
 
 | Caller class | `ac_list` | `ac_read` | `ac_send` | `ac_send_many` | `ac_notify` |
 | --- | --- | --- | --- | --- | --- |
-| **Coordinator** | all rows | all | allowed by scope; Confirm-by-default or auto-send grant | Confirm | allowed |
-| **Worker** | own row + aggregate summary counts (no other titles/ids) | own session only | own session target only; Confirm-by-default or auto-send grant | Confirm | allowed |
+| **Coordinator** | only rows authorized for the caller | only sessions the owner authorized the Coordinator to read | allowed by scope; every free-text send human-confirmed; zero auto-send in v0.3 | every destination checked; Confirm | allowed |
+| **Worker** | own row + explicitly shared summaries only | own transcript + explicitly shared summaries | assigned destination only; human-confirmed | every destination must be assigned; Confirm | allowed |
 | **Unknown / absent** | deny | deny | deny | deny | deny |
 
-Q4 and Q12 are resolved by this section (D19). The bridge read path is tail-only (`ac_read` limit ≤ 100, never full history).
+Q4 and Q12 are resolved by this section (D19 as amended by D24). The bridge read path is tail-only (`ac_read` limit ≤ 100, never full history).
 
 ## 14. Session lifecycle and handoff (planned, v0.4)
 
@@ -658,8 +661,8 @@ Rules are stored in state v2 `rules` (Appendix D), evaluated by the bus, execute
 | Threat | Control |
 | --- | --- |
 | Hermes ticket leakage | Single-use; never logged, stored, or sent to the webview; fresh attach per connection; 30 s bounded mint |
-| Prompt injection through the bridge | Every bridge send Confirm-by-default; auto-send grants created only by a human UI action for an exact caller + target; advisory Rust classes never gate; confirmation token bound to caller + target + tool + text hash + expiry, single-use; required reason; per-session scoped tokens; rate limits; audit; no auto-approve (C3/C4, D18/D19) |
-| Bridge read scope abuse | Coordinator / Worker / Unknown matrix; per-session tokens issued by the app; model-supplied caller string ignored; unknown or absent token denied; tail-only reads (C4) |
+| Prompt injection through the bridge | Every free-text bridge send requires human confirmation; v0.3 ships zero auto-send grants; named-action grants only where needed, each fixing caller + exact target + named action + approved payload digest + expiry; advisory Rust classes never gate; confirmation token bound to caller + target(s) + tool + text hash + expiry, single-use; required reason; revocable per-session tokens; rate limits; audit; no auto-approve (C3/C4, D18/D19/D24) |
+| Bridge read scope abuse | `ac_list` only authorized rows; `ac_read` requires owner authorization per session; Coordinator reads only owner-authorized sessions; Worker reads own transcript + explicitly shared summaries and sends only to assigned destination; every `ac_send_many` destination checked against caller scope; revocable per-session tokens issued by the app; model-supplied caller string ignored; unknown or absent token denied; tail-only reads (C4/16:15 amendment) |
 | Confirmation replay | Token bound to exact target(s), tool, caller, SHA-256 of text, 120 s expiry; single-use; idempotency key defeats double "Go" |
 | Local token theft | Loopback-only endpoint; 256-bit bearer token rotated per app start; user-scoped token file; never logged; no listener beyond 127.0.0.1 |
 | Transcript privacy | UI reads a 40-row tail only for the selected session; bridge reads are bounded by the scope matrix and a ≤ 100-row tail; nothing persisted except prompts, Coordinator key, aliases/squelch/rules/grants, and the audit log |
@@ -698,7 +701,8 @@ The shell must survive WebView reloads: pollers and state are in Rust, not in th
 | Live probes 2026-12-14 | Codex `updatedAt` is epoch seconds; stored threads report `status: notLoaded` and `turns: []`; no `messageCount` field; `fs::rename` replaces an existing destination on Windows (S1) |
 | UI verification | 420 × 640 board, title, migration, Coordinator persistence across restart |
 | Planned v0.2 | STT transcript matches a recorded phrase; TTS WAV plays; toggle stops/transcribes; barge-in stops audio; brief correlation fixture (unrelated reply before the brief is not spoken; busy, timeout, no-reply states); empty transcript state; Codex read method-log assertion; pin failure surfaced |
-| Planned v0.3 | Bridge tool calls from a live Hermes and a live Codex session; scope denial for Worker/Unknown; Confirm-by-default; auto-send grant; token replay against a different target rejected; double "Go" no-op; paraphrased destructive text classified advisory; rate limit; audit entries |
+| Planned v0.3 | Bridge tool calls from a live Hermes and a live Codex session; authorized-row `ac_list`; owner-authorized `ac_read`; Worker own/shared summary and assigned destination; every `ac_send_many` destination checked; denial for unauthorized/Worker/Unknown; every free-text send human-confirmed; zero auto-send grants; named-action grant fully bound and rejected when expired/revoked; token replay against a different target rejected; double "Go" no-op; paraphrased destructive text classified advisory; rate limit; audit entries |
+| Planned follow-up settings commits (separate after `2ca38d2`) | C5 hardening: quarantine failure shows settings path + error, blocks writes, Retry re-checks and quarantines; S18: `app.path().data_dir()?.join("agent-control")` preserves `%APPDATA%\agent-control\state.json` and fails closed on resolver error |
 | Planned v0.4 / v1.0 | v1→v2 state migration and unknown-version quarantine; lifecycle capability matrix behavior; watched-tail event baseline/dedupe; quarantined state tests |
 
 **Current counts (2026-12-14):** `cargo test` at the repository root: core 5/5 (`codex_client` 2, `hermes_fake_gateway` 2, `hermes_attach_timeout` 1); `cargo test` in `app/src-tauri`: 5/5; `pnpm build`: green; `pnpm tauri build --debug --no-bundle`: green.
@@ -720,8 +724,8 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 | --- | --- | --- | --- |
 | Codex protocol drift (app-server methods) | Medium | Transcript/send breaks for one family | Adapter isolation, fake server, error banner; there is **no version pin or startup version check yet** (S13); planned startup version record (Q15) |
 | Hermes ticket semantics change | Low | Send fails | Single-use assumption documented; fresh attach per send; 403 observed in live proof, not asserted by a test (S13) |
-| MCP bridge prompt injection | Medium | Destructive send | Confirm-by-default; human-only auto-send grants; advisory classes; token binding; per-session tokens; rate limits; audit; no auto-approve |
-| Bridge read-scope escalation | Medium | Cross-session transcript disclosure | Scope matrix; per-session tokens; Unknown deny; tail-only reads |
+| MCP bridge prompt injection | Medium | Destructive send | Human confirmation for every free-text send; zero auto-send grants in v0.3; named-action grants fully bound; advisory classes; token binding; revocable per-session tokens; rate limits; audit; no auto-approve |
+| Bridge read-scope escalation | Medium | Cross-session transcript disclosure | Authorized-row `ac_list`; owner-authorized per-session `ac_read`; Worker own transcript + explicitly shared summaries; assigned send destination; every `ac_send_many` destination checked; revocable tokens; Unknown deny; tail-only reads |
 | State write crash or power loss | Low | Lost prompts/Coordinator | Single rename replace; no fsync; fallback remove/rename window documented (S1/D23); planned fsync + backup before v0.2 |
 | Codex app-server process hang | Low | Poller/send stalls | 20 s RPC timeout today; explicit process watchdog required before v0.2 |
 | espeak-ng licensing | High for distribution | MIT story weakened | External prerequisite or Pocket TTS; never bundle |
@@ -736,17 +740,17 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 | Q1 | Transcript reading direction: newest-first everywhere, or chronological? | Product | Yes, before v0.2 | **Open defect**: legacy Codex is oldest-first while normal Codex and Hermes are newest-first; normalize before v0.2 (S4) |
 | Q2 | Should the Coordinator briefing be a persistent strip for the marked session, or only visible when that session is selected? | Product | No | Open |
 | Q3 | MCP transport: stdio shim vs embedded HTTP endpoint; should the shim launch the app when it is closed? | Engineering | No | **Resolved 2026-12-14** (D20): stdio shim → loopback JSON-RPC + bearer token; app closed → clear "open Agent Control" error; no auto-launch in v0.3; optional later |
-| Q4 | Caller attribution: best-effort `caller` field or per-session bridge tokens? | Security | No | **Resolved 2026-12-14** (D19, §13.5): per-session tokens issued by the app; caller string ignored; Unknown deny |
+| Q4 | Caller attribution: best-effort `caller` field or per-session bridge tokens? | Security | No | **Resolved 2026-12-14** (D19/D24, §13.5): revocable per-session tokens; caller string ignored; owner-authorized reads; Unknown deny |
 | Q5 | TTS packaging: external eSpeak NG prerequisite (recommended), Python sidecar, or switch to Pocket TTS? | Product/Engineering | Yes, before v0.2 | Open. Windows build and missing-espeak failure are recorded in Appendix A; packaging requires the prerequisite test and Windows evidence |
 | Q6 | Hermes `session.create`: which client identity and folder/model parameters are permitted for an attach-scoped caller? | Engineering | Yes, before v0.4 | Open; failure behavior must be defined before any create verb |
-| Q7 | On corrupt `state.json`, preserve it as `.bad` or silently default? | Engineering | No | **Resolved 2026-12-14** (D15): preserve as `.bad`/timestamped copy; defaults returned (C5) |
+| Q7 | On corrupt `state.json`, preserve it as `.bad` or silently default? | Engineering | No | **Resolved 2026-12-14** (D15/D24): preserve as `.bad`/timestamped copy and load defaults; if quarantine fails, show path + error, block writes, and offer Retry (C5) |
 | Q8 | Audit log: metadata only, or opt-in message bodies? Retention and redaction? | Product/Security | No | Open; decide before the bridge ships |
-| Q9 | Confirmation thresholds and destructive verbs | Product | No | **Resolved 2026-12-14** (D18): every bridge send Confirm-by-default; auto-send grant only by human UI per caller + target (single target); advisory classes listed in §13.2; token binding and required reason |
+| Q9 | Confirmation thresholds and destructive verbs | Product | No | **Resolved 2026-12-14** (D18/D24): every free-text bridge send requires human confirmation; v0.3 ships zero auto-send grants; named-action grants only where needed, each fixing caller + exact target + named action + approved payload + expiry; advisory classes listed in §13.2; token binding and required reason |
 | Q10 | Is Windows-only acceptable through v1.0? | Product | No | Open |
 | Q11 | Coordinator reply correlation: how does the app know which assistant row is the brief? | Engineering | No | **Resolved** by §10.2 (C1/S10): request id marker `[ac-brief:<uuid>]`, tail baseline, 60 s timeout, busy/no-reply states, unmarked replies never spoken |
-| Q12 | Bridge read scope: which sessions may read which other sessions? | Security | No | **Resolved** by §13.5 (D19): Coordinator all; Worker own + summary; Unknown deny; per-session tokens |
+| Q12 | Bridge read scope: which sessions may read which other sessions? | Security | No | **Resolved** by §13.5 (D19/D24): `ac_list` only authorized rows; `ac_read` requires owner authorization per session; Worker own transcript + explicitly shared summaries and assigned destination; Unknown deny; revocable per-session tokens |
 | Q13 | Delta bus observation: which sessions are watched, how are Codex stored threads handled, and what are the buffer/dedupe rules? | Engineering | Yes, before v1.0 | Open; proposed contract in §15.1 (cap 12, 256-event ring buffer, baseline first read) |
-| Q14 | State schema v2: aliases, squelch, rules, grant migration and conflict rules | Engineering | Yes, before v0.4 | Open for acceptance; schema defined in Appendix D; migration and validation tests required |
+| Q14 | State schema v2: aliases, squelch, rules, named-action grant migration and conflict rules | Engineering | Yes, before v0.4 | Open for acceptance; schema defined in Appendix D; v0.3 ships zero grants; migration and validation tests required |
 | Q15 | Runtime support matrix: exactly which `codex` and `hermes` versions are supported and how drift is detected? | Engineering | Yes, before v0.2 | Open; startup version record planned; no version pin exists today (S13) |
 | Q16 | Empty/loading state: what does the board render for a session with no transcript rows? | Product | Yes, before v0.2 | Open; current board shows "Loading…" indefinitely (S14); distinguish loading from loaded-empty |
 
@@ -761,10 +765,11 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 - [x] Failed targets keep the draft and can be retried alone.
 - [x] Any Hermes or Codex session can be marked Coordinator; the mark persists across restart.
 - [x] Five prompt slots save, load, edit, clear, and respond to `Alt+1..5`.
-- [x] Settings live in `%APPDATA%\agent-control\state.json`; legacy WebView entries migrate; invalid files are quarantined and defaults returned (C5/D15).
+- [x] Settings live in `%APPDATA%\agent-control\state.json`; legacy WebView entries migrate; invalid files are quarantined and defaults returned on successful quarantine (C5/D15).
+- [ ] Follow-up settings commits required by 16:15 amendment: if quarantine fails, show settings path + error, block settings writes, and offer explicit Retry; only successful quarantine preserves original and loads defaults. S18 resolves `app.path().data_dir()?.join("agent-control")` and fails closed on error with no cwd fallback.
 - [~] A zero-row transcript shows "Loading…" indefinitely; no loaded-empty state exists (S14; Q16).
 - [~] Always-on-top works when the platform call succeeds; failure is silent and the button flips anyway (S17).
-- [~] State writes use a single temp-file replace (verified replace semantics); no `fsync` and the failed-rename remove/rename window are accepted limitations (S1/D23); the path still falls back to `.` if `APPDATA` is unset (S18/D22 implementation pending).
+- [~] State writes use a single temp-file replace (verified replace semantics); no `fsync` and the failed-rename remove/rename window are accepted limitations (S1/D23); the path still falls back to `.` if `APPDATA` is unset and quarantine failure still returns defaults (S18/C5 follow-up pending).
 - [~] Codex App Server calls have a 20 s RPC timeout; the explicit spawn/initialize process watchdog is a v0.2 requirement (C7 follow-up).
 - [x] `cargo test` passes: core 5/5 (`codex_client` 2, `hermes_fake_gateway` 2, `hermes_attach_timeout` 1); app 5/5 (late transcript rejection, settings round-trip, invalid-version quarantine, invalid-coordinator quarantine, valid-state load); `pnpm build` and the debug Tauri build are green (M13).
 
@@ -783,8 +788,8 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 ### v0.3 (bridge)
 
 - [ ] `ac-mcp` stdio shim proxies to the running app over 127.0.0.1 with a bearer token; app closed returns a clear "open Agent Control" error; no auto-launch.
-- [ ] Per-session tokens and the §13.5 matrix enforced; Worker and Unknown denial tests pass; caller string is ignored.
-- [ ] Every bridge send is Confirm-by-default; the only auto-send path is a human-created single-target grant for an exact caller + target; confirmation token is single-use, bound to caller + target + tool + text hash + expiry; reason required; advisory classes recorded; rate limits and audit entries work.
+- [ ] Revocable per-session tokens and the §13.5/D24 scope rules enforced: `ac_list` returns only authorized rows; `ac_read` requires owner authorization per session; Worker reads own transcript + explicitly shared summaries and sends only to assigned destination; every `ac_send_many` destination checked; Worker and Unknown denial tests pass; caller string is ignored.
+- [ ] Every free-text bridge send requires human confirmation; v0.3 ships with zero auto-send grants; named-action grants only where needed, each fixing caller + exact target + named action + approved payload + expiry; confirmation token is single-use, bound to caller + target(s) + tool + text hash + expiry; reason required; advisory classes recorded; rate limits and audit entries work.
 - [ ] A live Hermes session and a live Codex session can call all five tools within their scope.
 
 ### v1.0 (target)
@@ -839,6 +844,7 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 - C7: `hermes gateway attach` bounded by 30 s, child killed on timeout, `Error::Timeout`; core tests 5/5 including `hermes_attach_timeout`.
 - S1: Windows probe: writing `new` to `a`, `old` to `b`, `fs::rename(a, b)` returned `Ok` and `b` contained `new` — `std::fs::rename` replaces an existing destination on this toolchain.
 - Builds after C5/C7: `cargo test` core 5/5, app 5/5; `pnpm build` green; `pnpm tauri build --debug --no-bundle` green.
+- Owner amendment at 16:15 Phoenix on 2026-12-14 (D24): recorded in `C:/Work/LIBRARY/projects/agent-control/decisions/2026-12-14-agent-control-review-decisions-v1.md`; incorporated into this v1 revision. `2ca38d2` remains the published correction pass; C5 hardening and S18 are separate follow-up commits.
 
 ## Appendix B — Licensing matrix
 
@@ -875,19 +881,20 @@ Every stage's definition of done includes `cargo test` (core and app), `pnpm bui
 | D12 | espeak-ng is an external prerequisite, never bundled | 2026-12-13 | Proposed; Q5 still open |
 | D13 | MCP bridge is a stdio shim over a loopback token API | 2026-12-13 | Locked 2026-12-14 as D20 |
 | D14 | Lifecycle and handoff follow the bridge | 2026-12-13 | Proposed; capability matrix in §14.1 |
-| D15 | State loads through the same validation as writes; a readable-but-invalid file is quarantined as `state.json.bad` (or timestamped copy) and defaults are returned; Q7 resolved | 2026-12-14 | Implemented (C5; app tests) |
+| D15 | State loads through the same validation as writes; a readable-but-invalid file is quarantined as `state.json.bad` (or timestamped copy) and defaults are returned on successful quarantine. If quarantine fails, show the settings path and error, block settings writes, and offer explicit Retry. Q7 resolved | 2026-12-14; amended 16:15 | Quarantine success implemented (C5; app tests); failure-path hardening pending separate follow-up commit |
 | D16 | `hermes gateway attach` is bounded by 30 s; the child is killed on timeout and the call returns `Error::Timeout` | 2026-12-14 | Implemented (C7; core test) |
-| D17 | C1 option (b): the v0.2 Coordinator brief is an app-composed bounded digest sent as one prompt with a `[ac-brief:<uuid>]` request id, 60 s timeout, busy/no-reply states; the v0.3 bridge replaces the digest | 2026-12-14 | Locked |
-| D18 | C3: every bridge send is Confirm-by-default; only a human UI action can grant auto-send for an exact caller + target (single target only); deterministic Rust classes (shell, git mutations, file delete, install, credentials, publishing, oversize) are advisory, never the gate; confirmation token bound to caller + target + tool + SHA-256(text) + 120 s expiry, single-use; `reason` required | 2026-12-14 | Locked |
-| D19 | C4: scope matrix — Coordinator all, Worker own + summary (send to own target only), Unknown deny — backed by per-session tokens issued by the app; a model-filled caller string is ignored | 2026-12-14 | Locked |
+| D17 | C1 option (b): the v0.2 Coordinator brief is an app-composed bounded, timestamped digest sent as one prompt with a `[ac-brief:<uuid>]` request id, 60 s timeout, busy/no-reply states; play a reply only when its request ID and selected Coordinator session both match the outstanding request; the v0.3 bridge replaces the digest | 2026-12-14; amended 16:15 | Locked |
+| D18 | C3 (as amended 16:15): every free-text bridge send requires human confirmation; v0.3 ships with zero auto-send grants; named actions only where users need them, each grant fixing caller token id + exact target + named action + approved payload + expiry; deterministic Rust classes (shell, git mutations, file delete, install, credentials, publishing, oversize) are advisory, never the gate; confirmation token bound to caller + target(s) + tool + SHA-256(text) + 120 s expiry, single-use; `reason` required | 2026-12-14; amended 16:15 | Locked |
+| D19 | C4 (as amended 16:15): `ac_list` only authorized rows; `ac_read` requires owner authorization for each session the Coordinator can read; Workers read own transcript + explicitly shared summaries and send only to their assigned destination; every `ac_send_many` destination checked against caller scope; revocable per-session tokens issued by the app; model-filled caller string ignored; Unknown deny | 2026-12-14; amended 16:15 | Locked |
 | D20 | Q3: the bridge is a stdio shim (`ac-mcp`) → JSON-RPC to the running app over `127.0.0.1` + bearer token; if the app is closed, return a clear "open Agent Control" error; no auto-launch in v0.3; optional auto-launch later | 2026-12-14 | Locked |
 | D21 | S8: user-facing bridge naming is `ac-mcp` and `ac_*`; `hc-core` remains the internal crate name | 2026-12-14 | Locked |
-| D22 | S18: resolve the state directory through the Tauri path resolver to `%APPDATA%\agent-control` and fail closed with a visible error; no current-directory fallback | 2026-12-14 | Locked; code still falls back to `.` (implementation pending) |
+| D22 | S18: resolve the state directory via `app.path().data_dir()?.join("agent-control")` to preserve `%APPDATA%\agent-control\state.json` and fail closed with a visible error if resolution fails; no current-directory fallback | 2026-12-14; amended 16:15 | Locked; code still falls back to `.` (separate follow-up commit pending) |
 | D23 | S1 accepted limitation: `state.json` replace is a single rename on Windows; no `fsync`; the failed-rename remove/rename window is documented; `fsync` + backup/restore planned before v0.2 | 2026-12-14 | Accepted limitation |
+| D24 | 2026-12-14 16:15 governing amendment: C1 timestamped digest matched by request ID + selected Coordinator; C3 zero auto-send grants in v0.3 with named-action grants only; C4 owner-authorized reads, shared summaries, assigned destinations, per-destination `ac_send_many` scope, revocable tokens; C5 fail-visible quarantine retry blocking writes; D22 exact state path; keep `2ca38d2` as published correction pass and land C5/S18 as separate follow-up commits | 2026-12-14 16:15 | Locked; specification updated, code follow-ups pending |
 
 ## Appendix D — State schema v2 (planned)
 
-v2 is the schema for aliases (v0.4), bridge auto-send grants (v0.3), and squelch and standing-order rules (v1.0). It is defined now so the migration is testable before those stages land.
+v2 is the schema for aliases (v0.4), named-action grants (v0.3; v0.3 ships with zero grants), and squelch and standing-order rules (v1.0). It is defined now so the migration is testable before those stages land.
 
 ```json
 {
@@ -902,7 +909,7 @@ v2 is the schema for aliases (v0.4), bridge auto-send grants (v0.3), and squelch
     { "id": "b1f0c2d4-…", "on": "finish", "target": "codex:<thread-id>", "action": "pipe", "enabled": true }
   ],
   "bridgeGrants": [
-    { "callerTokenId": "tok-…", "family": "codex", "targetId": "<thread-id>", "grantedAt": "2026-12-14T20:00:00Z" }
+    { "callerTokenId": "tok-…", "family": "codex", "targetId": "<thread-id>", "action": "named-action-id", "approvedPayloadSha256": "<hex>", "grantedAt": "2026-12-14T20:00:00Z", "expiresAt": "2026-12-15T20:00:00Z" }
   ]
 }
 ```
@@ -917,23 +924,23 @@ Rules and limits:
 - `aliases`: ≤ 64 entries; key matches `^(hermes|codex):.+$`; value 1–40 characters after trim, no control characters, unique case-insensitively. On write a duplicate is rejected with a visible error; on load a duplicate entry is dropped with a warning without quarantining the file.
 - `squelch`: ≤ 64 entries; keys `family:id`; values `mute`, `digest`, or `interrupt`; a missing entry defaults to `digest`.
 - `rules`: ≤ 32 entries; `id` UUID and unique; `on` ∈ {`finish`, `failure_twice`, `blocked`}; `action` ∈ {`notify`, `pipe`, `pause`}; `target` is `family:id` and must resolve to a known session when evaluated (otherwise the rule is disabled and reported); `enabled` is boolean.
-- `bridgeGrants`: ≤ 64 entries; `callerTokenId` 1–64 chars; `family` and `targetId` identify one session; `grantedAt` ISO-8601 UTC; single-target only; only the UI writes grants.
-- Validation is shared by load and write. On load, any invalid schema (other than the duplicate-alias case above) quarantines the file and returns defaults (D15).
-- Required tests before v0.4/v1.0 depend on this schema: v1→v2 migration preserves prompts and Coordinator; v2 round-trips; unknown version quarantines; duplicate alias rejected on write and dropped on load; invalid rule rejected; grant without a valid caller/target rejected.
+- `bridgeGrants`: ≤ 64 entries; `callerTokenId` 1–64 chars; `family` and `targetId` identify one session; `action` names the allowed action; `approvedPayloadSha256` is the SHA-256 of the approved payload; `grantedAt` and `expiresAt` are ISO-8601 UTC; only the UI writes grants. v0.3 ships with zero grants; free-text auto-send is prohibited. Each grant is revoked when the caller token rotates/is revoked, the target changes identity or is archived, or the expiry passes.
+- Validation is shared by load and write. On load, any invalid schema other than the duplicate-alias case quarantines the file; defaults return only if quarantine succeeds. If quarantine fails, the app must show the settings path and error, block writes, and offer Retry (C5/D15/D24) — it must not silently return defaults and allow a later save to overwrite the original.
+- Required tests before v0.4/v1.0 depend on this schema: v1→v2 migration preserves prompts and Coordinator; v2 round-trips; unknown version quarantines; duplicate alias rejected on write and dropped on load; invalid rule rejected; grant without a valid caller, target, action, payload digest, or expiry rejected; expired/revoked grant rejected; quarantine-failure UI retry test.
 
 ## Appendix E — Finding status (review 2026-12-14)
 
-All 41 findings from `docs/2026-12-14-agent-control-specification-v1-review.md` (7 critical, 19 significant, 15 minor) are dispositioned here. Code fixes are committed with this revision; specification-only corrections describe the contract and, where noted, an open defect that is tracked in §22.
+All 41 findings from `docs/2026-12-14-agent-control-specification-v1-review.md` (7 critical, 19 significant, 15 minor) are dispositioned here. Code fixes are committed with the correction pass `2ca38d2`; specification-only corrections describe the contract and, where noted, an open defect that is tracked in §22. The 2026-12-14 16:15 owner amendment (D24) is reflected in the C1, C3, C4, C5 and S18 rows below and in the body of this revision.
 
 ### Critical
 
 | ID | Disposition | Resolution |
 | --- | --- | --- |
-| C1 | Spec fixed — D17 | §5 stage-dependency table; §10.2 defines the v0.2 app-composed digest with request id, correlation, busy, timeout, and no-reply states; the v0.3 bridge replaces the digest |
+| C1 | Spec fixed — D17/D24 | §5 stage-dependency table; §10.2 defines the v0.2 app-composed bounded, timestamped digest with request id, correlation, busy, timeout, and no-reply states; a reply is played only when its request ID and selected Coordinator session match the outstanding request; the v0.3 bridge replaces the digest |
 | C2 | Spec fixed | §6.3 states the snapshot holds only the selected tail; §15.1 defines the per-family observation contract, watched sessions, `watch_tails`, 256-event ring buffer, dedupe, and first-read baseline; Q13 tracks the final watch policy |
-| C3 | Spec fixed — D18 | §13.2–13.3 and §16: every bridge send Confirm-by-default; human-only auto-send grant per caller + target; advisory classes; confirmation token bound to caller + target + tool + text hash + expiry; reason required; Q9 resolved |
-| C4 | Spec fixed — D19 | §13.5 scope matrix (Coordinator all; Worker own + summary, send to own target only; Unknown deny) with per-session tokens; caller string ignored; Q4/Q12 resolved |
-| C5 | Code fixed + tests; spec fixed | `parse_settings` validates on load; invalid file quarantined to `.bad`/timestamped copy; defaults returned. Tests: three quarantine tests in `app/src-tauri/src/lib.rs` (app 5/5). §8.1/§8.2 and D15 document the contract |
+| C3 | Spec fixed — D18/D24 | §13.2–13.3 and §16: every free-text bridge send requires human confirmation; v0.3 ships zero auto-send grants; named-action grants only where needed, each fixing caller + exact target + named action + approved payload + expiry; advisory classes; confirmation token bound to caller + target(s) + tool + text hash + expiry; reason required; Q9 resolved |
+| C4 | Spec fixed — D19/D24 | §13.5: `ac_list` only authorized rows; `ac_read` requires owner authorization per session; Workers read own transcript + explicitly shared summaries and send only to assigned destination; every `ac_send_many` destination checked; revocable per-session tokens; caller string ignored; Unknown deny; Q4/Q12 resolved |
+| C5 | Code fixed + tests; spec fixed; hardening pending follow-up | `parse_settings` validates on load; invalid file quarantined to `.bad`/timestamped copy; defaults returned on successful quarantine. Tests: three quarantine tests in `app/src-tauri/src/lib.rs` (app 5/5). §8.1/§8.2 and D15/D24 document the contract; 16:15 amendment adds fail-visible path/error, blocked settings writes, and explicit Retry when quarantine fails — separate follow-up commit pending |
 | C6 | Spec fixed | §14.1 replaced with a capability matrix: no lifecycle Resume; Hermes stop unavailable; Codex `turn/interrupt` owned-thread only; compact/archive defined or unavailable; no "terminate the owning CLI process" |
 | C7 | Code fixed + test; spec fixed | `attach_with_timeout` 30 s default, `kill_on_drop`, `Error::Timeout`; test `hermes_attach_timeout.rs` (core 5/5). §7.1/§7.5/§17 and D16 document the contract; Codex process watchdog tracked in §18/§22 |
 
@@ -958,7 +965,7 @@ All 41 findings from `docs/2026-12-14-agent-control-specification-v1-review.md` 
 | S15 | Spec fixed claim; test open | §3.1 G2, §18, §22 state Hermes is asserted and the Codex method-log assertion is still required (v0.2) |
 | S16 | Spec fixed | §7.4 documents the loaded `idle`/`active` mapping before the `updatedAt` fallback; `status_source` remains `inferred` |
 | S17 | Spec fixed claim; defect open | §9.1/§22 document the silent `set_always_on_top` failure; return `Result` and flip only on success is a v0.2 acceptance item |
-| S18 | Spec fixed — D22; code pending | §8.1 specifies Tauri path resolver and fail-closed behavior with no cwd fallback; current code still falls back to `.`; v0.2 acceptance item |
+| S18 | Spec fixed — D22/D24; code pending | §8.1 specifies `app.path().data_dir()?.join("agent-control")` preserving `%APPDATA%\agent-control\state.json`, with a visible error if resolution fails and no cwd fallback; current code still falls back to `.`; separate follow-up commit pending |
 | S19 | Spec fixed | §22 acceptance item now reads "message count where the runtime supplies it"; Codex shows none |
 
 ### Minor
@@ -991,4 +998,4 @@ All 41 findings from `docs/2026-12-14-agent-control-specification-v1-review.md` 
 | Accepted limitation with owner decision (S1) | 1 |
 | **Total** | **41** |
 
-Every critical and significant finding is closed by one of: a specification section cited above, a code fix with a test (C5, C7), an accepted limitation with a named owner decision (S1, D23), or a recorded decision with a named pending implementation stage (S18, D22). The next re-review should verify the cited sections against this revision and the committed tests.
+Every critical and significant finding is closed by one of: a specification section cited above, a code fix with a test (C5, C7), an accepted limitation with a named owner decision (S1, D23), or a recorded decision with a named pending implementation stage (C5 hardening/S18, D15/D22/D24). The next re-review should verify the cited sections against this revision and the committed tests.
