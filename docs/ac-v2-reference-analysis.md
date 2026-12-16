@@ -84,8 +84,16 @@ Conclusion on scale: none is a "small sibling". AOE is ~130× AC's Rust size; CC
 ### 11. Process supervision, containers, worktrees, git
 - AOE `process` 23,447/14, `containers` 9,376/12, `git` 8,554/12 (reference; Unix-flavoured); CCCC process_tree 7,200/9 + windows crates (port); AOE worktrees/containers are reference only (out of AC v2 core scope).
 
-### 12. UI / shell
-- AC owns: Tauri shell 867 LOC, React app 1,129 LOC, v4 Quiet Cockpit design (static HTML, 10 frames). Donor UIs (AOE TUI 181k + web; CCCC web 107k TS; codeg React + Tauri 218k Rust) are large, different products. Reference behaviour only (session board, terminal attach, question queues).
+### 12. Web dashboard + HTTP/WS server (AOE) — corrected: major donor, not "reference only"
+
+Earlier this analysis counted AOE `src/server` (203,676 LOC) and `web/` only as "different product / reference only". That was wrong: together they are the largest directly relevant asset in the set.
+
+- `web/` — React + Vite + Tailwind v4 + react-router + @assistant-ui/react + react-markdown + shiki + @pierre/diffs + cmdk + lucide-react. 1,193 source files, ~209,700 LOC (717 files under `web/src/components`). Feature slices: `components/acp/` 156 files / 34,292 LOC (structured ACP session view: transcript cards, plans, approvals, composer, queue, conversation search, drafts, attachments, keep-context), `session-wizard/` 63 / 15,143, `diff/` 63 / 6,287, `live-terminal/` 17 / 2,049 plus `LiveTerminalView`, `MobileLiveTerminal`, `PairedTerminal`, `TerminalComposeSheet`, `MobileMainPane`, `MobileRightPanelPicker`, `MobileTerminalToolbar` (phone terminal + paired terminal), `plugin/` 16 / 4,775, `settings/`, `sidebar/`, `command-palette/` 6 / 514; auth pages (LoginPage, PasskeySettings, McpLogin, SandboxLoginDialog), push-health banner, projects, dashboard, files/diff panes. Playwright + Vitest suites included.
+- Embedding: optional Cargo feature `web = ["rust-embed", "qrcode"]`; `build.rs` builds `web/dist` (needs Node/npm), served from `src/server/assets.rs`; without the feature the daemon still serves `/api/*`.
+- `src/server/` — 203,676 LOC / 121 files. Full local daemon HTTP/WS API: sessions CRUD, `POST /api/sessions/{id}/send`, `/output`, `/surfaces`, ACP replay/approvals, queue, `live_ws.rs` (terminal streaming forwarder with single-writer live-send arbitration), `session_status_ws.rs`, `runtime_ws.rs`, `acp_ws.rs`, auth (`auth.rs`, `login.rs`, `passkeys.rs` WebAuthn, `token.rs`, `principal.rs`, `access.rs`, `access_requests.rs`, `session_credential.rs`, `secure_store.rs`, `rate_limit.rs`), `push.rs`/`push_send.rs`, `mcp_auth.rs`/`mcp_oauth_proxy.rs`/`plugin_mcp_socket.rs`, `peer.rs`, `sandbox_login.rs`. `docs/api.md` is a full HTTP API reference (auth: bearer/query/cookie; local Unix socket via peer credentials; `--read-only` mode; sessions, status values, surfaces, ACP replay, MCP, skills, plugins).
+- ADR 0009 "The Daemon serves surfaces, Clients attach to them": runtime = `pane` | `worker`; surface = `terminal` | `structured`; `GET /api/sessions/{id}/surfaces` reports capabilities; clients attach/detach, one `live_send` writer, many readers; one approval broker (ACP `ServerCall` on worker, plugin snapshot/reply on pane); plugin-fed transcript for pane runtimes; web dashboard defaults to Structured, TUI to Terminal, laptop and phone alike.
+- Implications for AC: AC's UI is React (app/src) inside Tauri and AOE's dashboard is React/Vite — same stack. AOE's web + server are the donor for AC's live terminal view, structured cards, approvals/confirmations, queue, session wizard, command palette, mobile terminal, auth/passkeys and the REST/WS contract. The tmux/pane dependency is the part to replace on Windows (CCCC ConPTY backend); the worker (ACP) runtime + structured view are the least tmux-coupled.
+- Other donor UIs: CCCC web 107,561 TS (group chat + terminal; reference); codeg React frontend + Tauri 218k Rust (reference). AC's own Quiet Cockpit v4 design remains AC's visual identity; the v2 UI decision is now "port/adapt AOE web components onto AC's daemon + design tokens" vs "keep the small AC React app".
 
 ### 13. JWC outbound link — no donor. Only AC's decision record + v3 plan.
 ### 14. Voice dictation/TTS/brief/barge-in — no donor has AC's voice-first loop. (CCCC has voice-secretary/codex_voice contracts; not this.)
@@ -94,8 +102,8 @@ Conclusion on scale: none is a "small sibling". AOE is ~130× AC's Rust size; CC
 
 ## Coverage verdict
 
-Strong/portable: agent manifest (AOE), ACP client (AOE subset), Windows PTY/process (CCCC + hcom), inbox/receipt/ledger semantics (CCCC), history parsers (codeg), hooks (hcom/AOE), MCP tool patterns (CCCC).
-Partial/adapt: session lifecycle, daemon transport (AOE Unix-only; CCCC/codeg Windows patterns), approvals.
+Strong/portable: agent manifest (AOE), ACP client (AOE subset), Windows PTY/process (CCCC + hcom), inbox/receipt/ledger semantics (CCCC), history parsers (codeg), hooks (hcom/AOE), MCP tool patterns (CCCC), **AOE web dashboard + HTTP/WS server (React/Vite UI, live terminal, structured ACP view, approvals, queue, mobile terminal, auth/passkeys, REST/WS API)**.
+Partial/adapt: session lifecycle, daemon transport (AOE Unix-only socket; CCCC/codeg Windows patterns), approvals, pane runtime → Windows ConPTY.
 Gaps owned by AC: JWC outbound API link, voice, Quiet Cockpit UI, AMS four-record contract and confirm-by-default rules (CCCC closest).
 
 Nothing from any donor should be merged wholesale: pick the modules listed above, port behind AC's own interfaces (`ac-core`, `ac-pty`, `ac-acp`, `ac-adapters`, `ac-daemon`, `ac-inbox`, `ac-history`), and keep MIT/Apache-2.0 notices.
