@@ -1,0 +1,22 @@
+id = "claude-code"
+display_name = "Claude Code"
+family = "claude-code"
+aliases = ["claude"]
+primary_transport = "stream_json"
+resume_args = ["--resume", "{session_id}"]
+notes = "Anthropic CLI stream-json mode; ACP through @agentclientprotocol/claude-agent-acp."
+
+[transports.acp]
+command = "claude-agent-acp"
+
+[transports.stream_json]
+command = "claude"
+args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json"]
+
+[transports.pty]
+command = "claude"
+
+[terminal]
+screen_rules = "claude"
+windows_exe_fallback = "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+version_pattern = '(?im)^\s*[0-9]+\.[0-9]+\.[0-9]+[ \t]+\(Claude Code\)'

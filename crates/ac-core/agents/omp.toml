@@ -1,0 +1,15 @@
+id = "omp"
+display_name = "Oh My Pi"
+family = "omp"
+aliases = ["oh-my-pi"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "omp"
+
+[transports.acp]
+command = "omp"
+args = ["acp"]
+
+[terminal]
+version_pattern = '(?im)^\s*omp/[0-9]+\.[0-9]+\.[0-9]+\b'

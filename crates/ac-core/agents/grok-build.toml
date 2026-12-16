@@ -1,0 +1,16 @@
+id = "grok-build"
+display_name = "Grok Build"
+family = "grok-build"
+aliases = ["grok"]
+primary_transport = "acp"
+notes = "Start a dedicated local ACP process without attaching to a shared leader."
+
+[transports.acp]
+command = "grok"
+args = ["agent", "--no-leader", "stdio"]
+
+[transports.pty]
+command = "grok"
+
+[terminal]
+version_pattern = '(?im)^\s*grok[ \t]+v?[0-9]+\.[0-9]+\.[0-9]+\b'

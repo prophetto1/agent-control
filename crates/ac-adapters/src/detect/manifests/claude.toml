@@ -1,0 +1,94 @@
+# Screen-only selection from Agent of Empires cabc21ce9c28. See THIRD_PARTY.md.
+id = "claude"
+
+[[rules]]
+extends = "approval_prompt"
+id = "approval_prompt"
+priority = 980
+contains_any = ["do you want to", "would you like to proceed"]
+line_regex = ['^\s*\x{276F}\s*[1-9]\.']
+
+[[rules]]
+extends = "approval_prompt"
+id = "approval_prompt_unnumbered"
+priority = 980
+contains_any = ["do you want to", "would you like to proceed"]
+regex = ['(?ms)^[ \t]+\x{276F}[ \t]*(?:Yes|No)\b.*^[^\n]*(?i:esc to cancel)']
+
+[[rules]]
+id = "ask_user_question"
+state = "waiting"
+priority = 980
+region = "whole_recent"
+visible = true
+line_regex = [
+  '(?i)^\s*enter to select.*to navigate',
+  '^\s*[\x{276F}>]?\s*[1-9]\.',
+]
+
+[[rules]]
+extends = "interrupt_hint"
+id = "interrupt_hint"
+priority = 970
+line_regex = ['(?i)^[ \t]*(?:[^"\x{23BF}+\s\d][^"]*)?(?:esc|ctrl\+c) to interrupt']
+
+[[rules]]
+id = "live_token_counter"
+state = "running"
+priority = 970
+region = "whole_recent"
+visible = true
+# `\d+\s*[hms]` rather than a contiguous token: a narrow pane wraps mid-token,
+# putting the capture's newline between a duration's digits and its unit.
+regex = ['(?m)\(\s*(?:\d+\s*[hms]\s+)*\d+\s*[hms]\s*·?\s*\x{2193}\s*\d+(?:\.\d+)?[kmg]?\s+tokens\s*\)\s*$']
+
+[[rules]]
+id = "active_spinner"
+state = "running"
+priority = 970
+region = "whole_recent"
+visible = true
+line_regex = ['^\s*[\x{00B7}\x{2722}\x{2733}\x{2736}\x{273B}\x{273D}*\x{25CF}]\s+\p{Lu}\S*(?:\x{2026}|\s+\S*\x{2026})']
+
+[[rules]]
+id = "background_mcp_task"
+state = "running"
+priority = 970
+region = "bottom_non_empty_lines(12)"
+visible = true
+line_regex = ['(?i)^[\x{00B7}\x{2722}\x{2733}\x{2736}\x{273B}\x{273D}*\x{25CF}]\s+\S.*\x{b7}\s*[1-9]\d*\s+MCP tasks? still running(?:\s+\x{b7}.*)?\s*$']
+not = [
+  { contains_any = [
+    "do you want to proceed?",
+    "waiting for permission",
+    "do you want to allow this connection?",
+    "tab to amend",
+    "ctrl+e to explain",
+  ] },
+]
+
+[[rules]]
+id = "folder_trust_prompt"
+state = "waiting"
+priority = 960
+region = "collapsed_recent"
+visible = true
+contains = [
+  "is this a project you created or one you trust",
+  "yes, i trust this folder",
+]
+
+[[rules]]
+id = "interrupt_banner"
+state = "idle"
+priority = 965
+region = "whole_recent"
+visible = true
+contains = ["what should claude do instead"]
+
+[[rules]]
+id = "interrupt_hint_wrapped"
+state = "running"
+priority = 490
+region = "collapsed_recent"
+contains_any = ["esc to interrupt", "ctrl+c to interrupt"]

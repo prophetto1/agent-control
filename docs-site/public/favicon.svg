@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Agent Control">
+  <rect width="32" height="32" rx="7" fill="#0B1A16"/>
+  <rect x="7" y="8" width="7" height="16" rx="2" fill="#7CF5C9"/>
+  <rect x="18" y="8" width="7" height="7" rx="2" fill="#EDF7F2"/>
+  <rect x="18" y="17" width="7" height="7" rx="2" fill="#EDF7F2" opacity=".5"/>
+</svg>

@@ -1,0 +1,12 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "cursor"
+display_name = "Cursor"
+family = "cursor"
+aliases = ["cursor-agent"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "cursor-agent"
+
+[terminal]
+screen_rules = "cursor"

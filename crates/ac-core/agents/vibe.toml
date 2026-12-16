@@ -1,0 +1,15 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "vibe"
+display_name = "Mistral Vibe"
+family = "vibe"
+aliases = ["mistral-vibe"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "vibe"
+
+[transports.acp]
+command = "vibe-acp"
+
+[terminal]
+screen_rules = "vibe"

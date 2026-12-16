@@ -1,0 +1,12 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "copilot"
+display_name = "Copilot CLI"
+family = "copilot"
+aliases = ["github-copilot"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "copilot"
+
+[terminal]
+screen_rules = "copilot"

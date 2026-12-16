@@ -17,6 +17,17 @@ pub use model::{
     Family, Receipt, ReceiptStatus, SessionRow, SessionStatus, StatusSource, TranscriptRow,
 };
 
+/// Ordinary native clients do not inherit an inbox pilot's session capability.
+fn native_command(bin: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(bin);
+    command
+        .env_remove("AC_INBOX_TICKET")
+        .env_remove("AC_INBOX_PORT");
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    command
+}
+
 /// Errors shared by both adapters.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

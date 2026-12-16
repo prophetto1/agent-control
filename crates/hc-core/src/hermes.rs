@@ -12,7 +12,6 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -65,7 +64,7 @@ pub async fn attach_with(bin: &str) -> Result<AttachInfo, Error> {
 pub async fn attach_with_timeout(bin: &str, timeout: Duration) -> Result<AttachInfo, Error> {
     let out = tokio::time::timeout(
         timeout,
-        Command::new(bin)
+        crate::native_command(bin)
             .args(["gateway", "attach", "--json"])
             .kill_on_drop(true)
             .output(),
@@ -143,12 +142,11 @@ impl HermesClient {
                 }
                 Ok(Some(Err(e))) => return Err(Error::Ws(e.to_string())),
                 Ok(Some(Ok(msg))) => {
-                    if let Some(value) = message_json(&msg) {
-                        if value.get("method").and_then(Value::as_str) == Some("event")
-                            && value["params"]["type"].as_str() == Some("gateway.ready")
-                        {
-                            return Ok(());
-                        }
+                    if let Some(value) = message_json(&msg)
+                        && value.get("method").and_then(Value::as_str) == Some("event")
+                        && value["params"]["type"].as_str() == Some("gateway.ready")
+                    {
+                        return Ok(());
                     }
                 }
             }
@@ -185,7 +183,9 @@ impl HermesClient {
             let Some(value) = message_json(&msg) else {
                 continue;
             };
-            if value.get("id").and_then(Value::as_i64) != Some(id as i64) {
+            if value.get("method").is_some()
+                || value.get("id").and_then(Value::as_i64) != Some(id as i64)
+            {
                 if value["method"] == "event"
                     && let Some(events) = &mut self.notifications
                 {
@@ -266,6 +266,7 @@ impl HermesClient {
                 }),
             )
             .await?;
+        check_session(&result, session_id)?;
         Ok(normalize_transcript(&result))
     }
 
@@ -273,6 +274,24 @@ impl HermesClient {
         let _ = self.ws.close(None).await;
         Ok(())
     }
+}
+
+// Some Gateway versions omit the echo. A conflicting echo is never safe
+// to display under the selected session or to follow with a submit.
+fn check_session(result: &Value, expected: &str) -> Result<(), Error> {
+    for actual in [
+        result.get("session_id"),
+        result["ref"].get("session_id"),
+        result["handle"]["ref"].get("session_id"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if actual.as_str() != Some(expected) {
+            return Err(Error::Protocol("gateway session identity mismatch".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Short-lived send: capabilities -> resume -> submit -> close.
@@ -289,9 +308,10 @@ pub async fn send_message(
         client
             .rpc("client.capabilities", json!({ "server_requests": true }))
             .await?;
-        client
+        let resumed = client
             .rpc("session.resume", json!({ "session_id": session_id }))
             .await?;
+        check_session(&resumed, session_id)?;
         let result = client
             .rpc(
                 "prompt.submit",
@@ -307,15 +327,29 @@ pub async fn send_message(
     .await;
     let _ = client.close().await;
 
-    let result = outcome?;
+    admission(&outcome?, session_id)
+}
+
+fn admission(result: &Value, session_id: &str) -> Result<Receipt, Error> {
+    check_session(result, session_id)?;
+    // submission_id is only our correlation token. The gateway can also
+    // acknowledge a voice stop without admitting any message.
+    let unconfirmed = || {
+        Error::Protocol("Hermes admission unconfirmed. Check the session before retrying".into())
+    };
+    if result["voice_stopped"] == true
+        || !matches!(result["status"].as_str(), Some("queued" | "started"))
+    {
+        return Err(unconfirmed());
+    }
+    let id = result["admission_id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && !id.chars().any(|c| c.is_control() || c.is_whitespace()))
+        .ok_or_else(unconfirmed)?;
     Ok(Receipt {
         family: Family::Hermes,
         target_id: session_id.to_string(),
-        submission_id: result
-            .get("admission_id")
-            .and_then(Value::as_str)
-            .unwrap_or(&submission_id)
-            .to_string(),
+        submission_id: id.to_owned(),
         status: ReceiptStatus::Queued,
         error: None,
     })
@@ -434,4 +468,29 @@ fn row_key(row: &Value, role: &str, at_ms: Option<i64>, text: &str) -> String {
         at_ms.unwrap_or_default(),
         hasher.finish()
     )
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn gateway_must_admit_a_turn_for_the_requested_session() {
+        for status in ["queued", "started"] {
+            let receipt = json!({"status":status,"admission_id":"a","ref":{"session_id":"s"}});
+            assert_eq!(admission(&receipt, "s").unwrap().submission_id, "a");
+            assert!(admission(&receipt, "other").is_err());
+        }
+        for invalid in [
+            json!({"voice_stopped":true}),
+            json!({"status":"queued","submission_id":"local"}),
+            json!({"status":"queued","admission_id":" "}),
+            json!({"status":"unknown","admission_id":"a"}),
+            json!({"status":"terminal","outcome":"failed","admission_id":"a"}),
+            json!({"status":"queued","admission_id":"a","session_id":"s","ref":{"session_id":"x"}}),
+        ] {
+            assert!(admission(&invalid, "s").is_err());
+        }
+        assert!(check_session(&json!({"handle":{"ref":{"session_id":"x"}}}), "s").is_err());
+    }
 }

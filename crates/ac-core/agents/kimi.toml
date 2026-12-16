@@ -1,0 +1,13 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "kimi"
+display_name = "Kimi Code"
+family = "kimi"
+aliases = ["kimi-code"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "kimi"
+
+[transports.acp]
+command = "kimi"
+args = ["acp"]

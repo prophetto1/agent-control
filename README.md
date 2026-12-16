@@ -9,7 +9,7 @@ Agent Control is a free, MIT-licensed Windows desktop companion for developers w
 [![Built with Tauri 2 + Rust](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust-24C8DB)](https://tauri.app)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](#status-limits-and-roadmap)
 
-> **Pre-alpha, Windows only, built from source.** Everything described below was exercised against live Hermes and Codex sessions on 2026-12-13. The interface is a working prototype and is expected to change; this README deliberately does not present the current layout as final.
+> **Pre-alpha, Windows only, built from source.** The desktop board shows Hermes and Codex. The [session controller](docs/session-control.md) also supports opt-in ACP and Windows terminal sessions for Rust callers. See the individual checks below for installed harness coverage.
 
 ## Contents
 
@@ -81,15 +81,17 @@ The window opens at 420 × 640, remembers its position, and closes to the system
 ```mermaid
 flowchart LR
   Web["React board in WebView2"] <-->|"Tauri commands"| Shell["Rust shell + cached board"]
-  Shell <--> Core["hc-core adapters"]
+  Shell <--> Control["ac-adapters session controller"]
+  Control <--> Core["hc-core native clients"]
+  Control <-.-> ACP["Optional ACP stdio"]
+  Control <-.-> PTY["Optional Windows ConPTY"]
   Core <-->|"Gateway WebSocket"| Hermes["Hermes Gateway"]
   Core <-->|"App Server JSON-RPC over stdio"| Codex["Codex App Server"]
   Core <-->|"queue CLI"| CodexCli["codex queue"]
 ```
 
-Agent Control is split into two layers:
-
-- **`crates/hc-core`** — the transport seam. One adapter per runtime, one normalized row model, two send paths. It has no Tauri dependency and no UI.
+- **`crates/ac-adapters`** resolves each request to an existing native session, a structured ACP session or an owned terminal. Each handle keeps its original target for its entire lifetime.
+- **`crates/hc-core`** implements the native gateway, app-server and queue clients with one shared row model.
 - **`app/`** — the Tauri 2 shell and React board. Two background pollers keep one cached `Snapshot`; the webview polls that snapshot and never talks to a runtime directly.
 
 ### Transport contracts
@@ -179,6 +181,68 @@ pnpm tauri build --debug --no-bundle
 
 There is no signed installer or release yet. The app needs at least one runtime on `PATH`; a missing runtime shows an error banner for that family without breaking the other.
 
+### Check the Windows terminal host
+
+From the repository root, list the built-in profiles. Run a check for any of the five probe-enabled CLIs you have installed.
+
+```powershell
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- --list
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- codex
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- hermes
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- claude-code
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- grok-build
+cargo run --locked -p ac-adapters --bin ac-terminal-check -- omp
+```
+
+`--list` shows 17 configured profiles, 12 with screen rules. It does not check installation. Each version check opens a fresh ConPTY session, verifies the selected CLI's banner and exit code, then closes the session. No prompt is sent. Windows requires a native executable. AC skips shell shims and can locate the packaged Claude Code executable under an npm directory on PATH.
+
+Rust callers can launch a new interactive session through [AgentTerminal](crates/ac-adapters/src/lib.rs). The desktop board continues to use the Hermes gateway and Codex app-server. See the [integration and test handoff](docs/windows-terminal-catalog.md) for the coverage of each path and how to add a profile. AC builds independently of the [source repositories](THIRD_PARTY.md).
+
+With Grok Build, Oh My Pi and Claude Code installed on Windows, run the [interactive startup test](docs/session-control.md#installed-harness-setup) to check setup screens, resize and shutdown. This opt-in check launches the installed programs with disposable homes. It sends no keys or prompts.
+
+```powershell
+cargo test --locked -p ac-adapters --test windows_startup -- --ignored --nocapture
+```
+
+### Keep a Windows terminal running across client restarts
+
+[The Windows session manager](docs/windows-session-host.md) keeps live harness terminals outside the desktop process. Open **Terminals** in the Windows app, pick an installed harness and a trusted folder, and choose **Launch**. **All terminals** leaves the worker running. Reopen it to watch or choose **Take control** to type. The optional `ac-host` CLI shares the same host. A host restart ends live terminals.
+
+The same host supports [live ACP conversations](docs/windows-session-host.md#manage-a-live-acp-conversation) with independent turn submission, text updates, cancellation and close. Both transports survive client exit while the host is running.
+
+### Check the session controller
+
+The catalog reads embedded configuration. The two native checks connect through the same reader as the desktop and print counts only. They do not select a thread, read a transcript or send a message.
+
+```powershell
+cargo run --locked -p ac-adapters --bin ac-session-check -- --list
+cargo run --locked -p ac-adapters --bin ac-session-check -- --native codex
+cargo run --locked -p ac-adapters --bin ac-session-check -- --native hermes
+```
+
+Use `--acp` to query one installed harness's ACP catalog in a disposable process. This prints a count, whether AC stopped at a limit, and whether the harness advertises loading. The ACP catalog can differ from a native runtime's active list. No session is created or resumed.
+
+```powershell
+cargo run --locked -p ac-adapters --bin ac-session-check -- --acp grok-build
+cargo run --locked -p ac-adapters --bin ac-session-check -- --acp omp
+cargo run --locked -p ac-adapters --bin ac-session-check -- --acp hermes
+```
+
+When a submission cannot be confirmed, check the destination before retrying. AC requires a native admission ID and never retries a send automatically.
+
+### Check local ACP support
+
+List the configured ACP commands, then choose one installed adapter. Each check starts one local process, negotiates ACP v1, prints the advertised session capabilities and shuts down. The command creates no agent session and sends no prompt. Use the [ACP integration guide](docs/acp-integration.md) for session APIs and verification limits.
+
+```powershell
+cargo run --locked -p ac-adapters --bin ac-acp-check -- --list
+cargo run --locked -p ac-adapters --bin ac-acp-check -- grok-build
+cargo run --locked -p ac-adapters --bin ac-acp-check -- omp
+cargo run --locked -p ac-adapters --bin ac-acp-check -- hermes
+```
+
+The Windows launcher looks for native executables on PATH. Codex and Claude Code require their own ACP adapters for this optional path. AC does not invoke package installers. The desktop continues to use its existing Codex and Hermes connections.
+
 ### Run the optional session inbox pilot
 
 Build the desktop as above and run `cargo build -p amsd` from the repository root. The pilot supervisor uses one existing thread created under a dedicated Codex home outside the system temp directory and one controlled Hermes ACP session. Use absolute paths to the installed runtime executables, the built desktop, and the pilot directories in a local `pilot.json` file.
@@ -229,6 +293,12 @@ Close the pilot window and type `open` to reopen it, or `restart` to restart the
 
 ```text
 agent-control/
+├─ crates/ac-core/               # built-in agent manifests and transport choices
+├─ crates/ac-pty/                # local terminal, VT rendering and Windows Job ownership
+├─ crates/ac-acp/                # ACP v1 initialization, sessions, updates and turns
+├─ crates/ac-adapters/           # shared session control, screen hints and CLI checks
+├─ crates/ac-host/               # Windows session host, named pipe client and CLI
+├─ crates/amsd/                  # optional local inbox daemon and MCP bridge
 ├─ crates/hc-core/               # transport core; no Tauri, no UI
 │  ├─ src/model.rs               # Family, SessionRow, TranscriptRow, Receipt
 │  ├─ src/hermes.rs              # Hermes Gateway WebSocket adapter
@@ -331,7 +401,7 @@ Because a fresh Codex App Server reports stored threads as `notLoaded`. The app 
 Yes, through `codex queue --thread <id> --message <text>` when the thread has a rollout. The receipt means the daemon accepted the message. For a thread owned by a live Codex TUI, delivery is proven by the queue and the destination transcript, not by the app watching the TUI consume it.
 
 **Does it work with Claude Code, Grok, Gemini CLI, or other agents?**
-Not yet. The architecture is adapter-based: a new runtime means a new implementation of the read/write seam in `crates/hc-core` and a normalized `SessionRow`. Hermes and Codex are the only families implemented and tested today.
+The desktop board supports existing Hermes and Codex sessions. Rust callers can also request a terminal for 17 profiles and structured ACP for 11 of those profiles. Each needs its own installed executable. Check [the catalog](docs/windows-terminal-catalog.md) and [session control evidence](docs/session-control.md) before relying on a particular operation.
 
 **Do I need API keys or an account?**
 No. Agent Control uses whatever authentication the installed Hermes and Codex CLIs already use. It has no account system, no telemetry, and no cloud dependency.
@@ -357,7 +427,7 @@ It coordinates two runtime families. Naming it after one of them aged badly with
 
 Issues and pull requests are welcome. The most useful contributions right now are:
 
-- **Adapter work** — a new runtime behind the `hc-core` seam, with a fake transport and the same read/write invariants.
+- **Adapter work** — extend the registry and session controller with a disposable test peer and the same read and write guarantees.
 - **Failure modes** — reproducible cases where a send reports `queued` but never arrives, or where a transcript falls out of order.
 - **Density and accessibility** — the 420 px board is a design constraint; improvements that keep it legible and keyboard-accessible are valuable.
 - **Tests** — especially around archived Codex threads, legacy history fallback, and partial fan-out retries.
@@ -374,7 +444,7 @@ Please preserve the transport invariants in [docs/architecture.md](docs/architec
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Agent Control uses the [MIT License](LICENSE). See [third-party source notices](THIRD_PARTY.md) for the CCCC and Agent of Empires components.
 
 Built with [Tauri](https://tauri.app), [React](https://react.dev), and [lucide](https://lucide.dev). Hermes is a project of [Nous Research](https://nousresearch.com); Codex is a project of [OpenAI](https://openai.com/codex). The planned local speech lane follows the [Handy](https://github.com/cjpais/Handy) / `transcribe.cpp` approach.
 

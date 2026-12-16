@@ -1,6 +1,6 @@
 //! Agent Control — Tauri shell.
 //!
-//! The window is a view over `hc-core`: two background pollers keep a cached
+//! The window is a view over `ac-adapters`: two background pollers keep a cached
 //! board of Hermes sessions and Codex threads, and the webview reads the cache
 //! through one command. Closing hides to tray; Quit is tray-only.
 
@@ -9,13 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hc_core::{CodexClient, HermesClient, SessionRow, TranscriptRow, attach_with};
+use ac_adapters::control::{
+    Input, Native, Outcome, Profile, Reader, SessionKey, SessionRow, Target, TranscriptRow,
+};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
 
 mod inbox;
+#[cfg(windows)]
+mod terminals;
 
 #[derive(Default)]
 struct Board {
@@ -27,6 +31,7 @@ struct Board {
     shortcut_available: bool,
     /// `hermes:<id>` or `codex:<id>`
     selected: Option<String>,
+    selection_version: u64,
     transcript: Vec<TranscriptRow>,
     latest_assistant: Option<String>,
 }
@@ -34,20 +39,35 @@ struct Board {
 impl Board {
     fn select(&mut self, selected: Option<String>) {
         if self.selected != selected {
+            self.selection_version = self.selection_version.wrapping_add(1);
             self.selected = selected;
             self.transcript.clear();
             self.latest_assistant = None;
         }
     }
 
+    fn selection(&self, native: Native) -> Option<(String, u64, SessionKey)> {
+        let key = self.selected.as_deref()?;
+        let target = SessionKey::from_board(key).ok()?;
+        (target.profile() == native.profile()).then(|| (key.to_owned(), self.selection_version, target))
+    }
+
+    fn set_error(&mut self, native: Native, error: Option<String>) {
+        match native {
+            Native::Hermes => self.hermes_error = error,
+            Native::Codex => self.codex_error = error,
+        }
+    }
+
     fn update_transcript(
         &mut self,
         key: &str,
+        version: u64,
         rows: Vec<TranscriptRow>,
         latest_assistant: Option<String>,
     ) {
         // The user can change selection while either runtime is returning rows.
-        if self.selected.as_deref() == Some(key) {
+        if self.selection_version == version && self.selected.as_deref() == Some(key) {
             self.transcript = rows;
             self.latest_assistant = latest_assistant;
         }
@@ -90,7 +110,9 @@ fn snapshot(board: State<'_, BoardHandle>) -> Snapshot {
 
 #[tauri::command]
 fn select_session(board: State<'_, BoardHandle>, key: String) {
-    board.0.lock().unwrap().select((!key.is_empty()).then_some(key));
+    if key.is_empty() || SessionKey::from_board(&key).is_ok() {
+        board.0.lock().unwrap().select((!key.is_empty()).then_some(key));
+    }
 }
 
 #[tauri::command]
@@ -279,11 +301,17 @@ struct SendOutcome {
 #[tauri::command]
 async fn send_message(family: String, id: String, text: String) -> SendOutcome {
     let key = format!("{family}:{id}");
-    let result = match family.as_str() {
-        "hermes" => hc_core::send_message_with_bin("hermes", &id, &text).await,
-        "codex" => hc_core::queue_message_cli("codex", &id, &text).await,
-        other => Err(hc_core::Error::Protocol(format!("unknown family {other}"))),
-    };
+    let result = async {
+        let profile = Profile::resolve(&family).map_err(|e| e.to_string())?;
+        if profile.id() != family {
+            return Err("desktop sends require the canonical family".to_string());
+        }
+        let mut session = profile.open(Target::Existing(&id)).await.map_err(|e| e.to_string())?;
+        match session.submit(Input::Queue(&text)).await.map_err(|e| e.to_string())? {
+            Outcome::Queued(receipt) => Ok(receipt),
+            _ => Err("unexpected transport outcome".to_string()),
+        }
+    }.await;
     match result {
         Ok(receipt) => SendOutcome {
             key,
@@ -320,104 +348,60 @@ fn toggle_window(app: &tauri::AppHandle) {
     }
 }
 
-async fn hermes_loop(board: Arc<Mutex<Board>>) {
-    loop {
-        let attached = attach_with("hermes").await;
-        if let Ok(info) = attached {
-            if let Ok(mut client) = HermesClient::connect(&info).await {
-                loop {
-                    match client.list_sessions().await {
-                        Ok(rows) => {
-                            let selected = {
-                                let mut b = board.lock().unwrap();
-                                b.hermes = rows;
-                                b.hermes_error = None;
-                                b.updated_at = Some(now_secs());
-                                b.selected.clone()
-                            };
-                            if let Some(key) = selected.as_deref()
-                                && let Some(id) = key.strip_prefix("hermes:")
-                            {
-                                match client.transcript(id, 40).await {
-                                    Ok(rows) => {
-                                        let latest = rows
-                                            .iter()
-                                            .filter(|row| row.role == "assistant")
-                                            .max_by_key(|row| row.at_ms)
-                                            .map(|row| row.text.clone());
-                                        board.lock().unwrap().update_transcript(key, rows, latest);
-                                    }
-                                    Err(error) => {
-                                        board.lock().unwrap().hermes_error = Some(error.to_string());
-                                        break;
-                                    }
-                                }
-                            }
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                        }
-                        Err(error) => {
-                            board.lock().unwrap().hermes_error = Some(error.to_string());
-                            break;
-                        }
-                    }
-                }
-                let _ = client.close().await;
-            } else {
-                board.lock().unwrap().hermes_error =
-                    Some("gateway connect failed".to_string());
-            }
-        } else if let Err(error) = attached {
-            board.lock().unwrap().hermes_error = Some(error.to_string());
+/// Separate tasks share the polling logic, never the transport or error state.
+async fn refresh(
+    board: &Mutex<Board>,
+    native: Native,
+    reader: &mut Reader,
+) -> Result<(), String> {
+    let rows = reader.list().await.map_err(|e| e.to_string())?;
+    let selection = {
+        let mut b = board.lock().unwrap();
+        match native {
+            Native::Hermes => b.hermes = rows,
+            Native::Codex => b.codex = rows,
         }
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        b.set_error(native, None);
+        b.updated_at = Some(now_secs());
+        b.selection(native)
+    };
+    if let Some((key, version, target)) = selection {
+        let transcript = reader.transcript(&target, 40).await.map_err(|e| e.to_string())?;
+        board.lock().unwrap().update_transcript(
+            &key,
+            version,
+            transcript.rows,
+            transcript.latest_assistant,
+        );
     }
+    Ok(())
 }
 
-async fn codex_loop(board: Arc<Mutex<Board>>) {
+async fn native_loop(board: Arc<Mutex<Board>>, native: Native) {
+    let interval = match native {
+        Native::Hermes => Duration::from_secs(2),
+        Native::Codex => Duration::from_secs(3),
+    };
+    let profile = match Profile::resolve(native.profile()) {
+        Ok(profile) => profile,
+        Err(error) => {
+            board.lock().unwrap().set_error(native, Some(error.to_string()));
+            return;
+        }
+    };
     loop {
-        let spawned = CodexClient::spawn().await;
-        if let Ok(mut client) = spawned {
-            if client.initialize().await.is_ok() {
+        match profile.reader().await {
+            Ok(mut reader) => {
                 loop {
-                    match client.thread_list(30).await {
-                        Ok(rows) => {
-                            let selected = {
-                                let mut b = board.lock().unwrap();
-                                b.codex = rows;
-                                b.codex_error = None;
-                                b.updated_at = Some(now_secs());
-                                b.selected.clone()
-                            };
-                            if let Some(key) = selected.as_deref()
-                                && let Some(id) = key.strip_prefix("codex:")
-                            {
-                                match client.thread_transcript(id, 40).await {
-                                    Ok(transcript) => board.lock().unwrap().update_transcript(
-                                        key,
-                                        transcript.rows,
-                                        transcript.latest_assistant,
-                                    ),
-                                    Err(error) => {
-                                        board.lock().unwrap().codex_error = Some(error.to_string());
-                                        break;
-                                    }
-                                }
-                            }
-                            tokio::time::sleep(Duration::from_secs(3)).await;
-                        }
-                        Err(error) => {
-                            board.lock().unwrap().codex_error = Some(error.to_string());
-                            break;
-                        }
+                    if let Err(error) = refresh(&board, native, &mut reader).await {
+                        board.lock().unwrap().set_error(native, Some(error));
+                        break;
                     }
+                    tokio::time::sleep(interval).await;
                 }
-            } else {
-                board.lock().unwrap().codex_error =
-                    Some("app-server initialize failed".to_string());
+                reader.close().await;
             }
-            client.shutdown().await;
-        } else if let Err(error) = spawned {
-            board.lock().unwrap().codex_error = Some(error.to_string());
+            Err(error) => board.lock().unwrap().set_error(native, Some(error.to_string())),
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
@@ -504,11 +488,18 @@ pub fn run() {
             }
             builder.build(app)?;
 
-            tauri::async_runtime::spawn(hermes_loop(board.clone()));
-            tauri::async_runtime::spawn(codex_loop(board.clone()));
+            for native in [Native::Hermes, Native::Codex] {
+                tauri::async_runtime::spawn(native_loop(board.clone(), native));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            terminals::terminals_available,
+            #[cfg(windows)]
+            terminals::terminal_call,
+            #[cfg(windows)]
+            terminals::terminal_folder,
             snapshot,
             select_session,
             set_always_on_top,
@@ -546,15 +537,32 @@ mod tests {
     fn switching_families_rejects_a_late_transcript() {
         let mut board = Board::default();
         board.select(Some("hermes:h1".into()));
-        board.update_transcript("hermes:h1", Vec::new(), Some("from Hermes".into()));
+        let (_, initial, _) = board.selection(Native::Hermes).unwrap();
+        assert!(board.selection(Native::Codex).is_none());
+        board.update_transcript("hermes:h1", initial, Vec::new(), Some("from Hermes".into()));
         assert_eq!(board.snapshot().latest_assistant.as_deref(), Some("from Hermes"));
 
         board.select(Some("codex:c1".into()));
-        board.update_transcript("hermes:h1", Vec::new(), Some("late Hermes reply".into()));
+        board.update_transcript("hermes:h1", initial, Vec::new(), Some("late Hermes reply".into()));
         assert!(board.snapshot().latest_assistant.is_none());
 
-        board.update_transcript("codex:c1", Vec::new(), Some("from Codex".into()));
+        board.update_transcript("codex:c1", board.selection_version, Vec::new(), Some("from Codex".into()));
         assert_eq!(board.snapshot().latest_assistant.as_deref(), Some("from Codex"));
+    }
+
+    #[test]
+    fn reselecting_a_session_invalidates_the_first_request() {
+        let mut board = Board::default();
+        board.select(Some("hermes:h:1".into()));
+        let (key, initial, target) = board.selection(Native::Hermes).unwrap();
+        assert_eq!(target.id(), "h:1");
+        board.select(None);
+        board.select(Some(key.clone()));
+        board.update_transcript(&key, initial, Vec::new(), Some("stale".into()));
+        assert!(board.latest_assistant.is_none());
+        board.set_error(Native::Hermes, Some("offline".into()));
+        board.set_error(Native::Codex, None);
+        assert_eq!(board.hermes_error.as_deref(), Some("offline"));
     }
 
     #[test]

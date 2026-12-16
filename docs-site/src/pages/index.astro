@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="A pre-alpha Windows workspace for local agent conversations and a preview of managed terminals in development.">
+    <meta name="theme-color" content="#111216">
+    <title>Agent Control</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin="anonymous">
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="wordmark" href="/">Agent Control</a>
+        <nav aria-label="Site navigation">
+          <a href="/docs/">Developer docs</a>
+          <a href="https://github.com/prophetto1/agent-control">GitHub <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+    <main class="shell">
+      <section class="intro" aria-labelledby="headline">
+        <h1 id="headline">A workspace for<br class="desktop-only"> local agents</h1>
+        <div class="intro-detail">
+          <p>Follow local agent conversations on Windows. In the local development build, you can launch a terminal in a folder and reconnect after reopening the app.</p>
+          <a class="quickstart" href="/docs/windows-quickstart/">Windows quickstart <span aria-hidden="true">→</span></a>
+          <p class="release-status">Pre-alpha · Windows · Build from source</p>
+        </div>
+      </section>
+
+      <figure class="workspace">
+        <div class="workspace-frame">
+          <img src="/ac-restart-workspace-design.png" width="1440" height="900" alt="Agent Control workspace design with the session list, an active conversation, and the evidence report for a desktop restart." fetchpriority="high">
+        </div>
+        <figcaption>Full-window workspace design preview</figcaption>
+      </figure>
+
+      <section class="followup" aria-labelledby="running-title">
+        <h2 id="running-title">Keep the terminal running</h2>
+        <div>
+          <p>In the local development build, the Windows session host keeps managed terminals running when you close the desktop app. Reopen a terminal to watch its output, then take control when you need to type.</p>
+          <a href="/docs/">Read the developer docs <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <span class="wordmark">Agent Control</span>
+        <nav aria-label="Project links">
+          <a href="https://github.com/prophetto1/agent-control">GitHub</a>
+          <a href="https://github.com/prophetto1/agent-control/blob/main/LICENSE">MIT license</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  @font-face {
+    font-family: Inter;
+    src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    color-scheme: dark;
+    --surface: #111216;
+    --line: #2c2d35;
+    --text: #f0f0f3;
+    --muted: #b1b2bd;
+    --accent: #c9c1fa;
+    font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); color: var(--text); }
+  a { color: inherit; text-decoration: none; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+  p, h1, h2, figure { margin: 0; }
+
+  .shell { width: min(1180px, calc(100% - 72px)); margin-inline: auto; }
+  .site-header { border-bottom: 1px solid var(--line); }
+  .site-footer { border-top: 1px solid var(--line); }
+  .header-inner, .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+  .header-inner { min-height: 59px; }
+  .footer-inner { min-height: 56px; flex-wrap: wrap; }
+  .wordmark { font-size: 1rem; font-weight: 680; letter-spacing: -0.025em; }
+  nav { display: flex; align-items: center; gap: 1rem; font-size: 0.875rem; color: var(--muted); }
+  .header-inner .wordmark, nav a, .followup a { display: inline-flex; align-items: center; min-height: 44px; }
+  nav a { min-width: 44px; gap: 0.25rem; padding-inline: 0.375rem; white-space: nowrap; }
+  nav a:hover, .followup a:hover { color: var(--text); }
+
+  .intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.95fr);
+    gap: clamp(1.5rem, 5vw, 5rem);
+    align-items: end;
+    padding: clamp(1.75rem, 3.3vw, 3rem) 0 1.65rem;
+  }
+
+  h1 {
+    font-size: clamp(2.85rem, 5.75vw, 5.3rem);
+    font-weight: 630;
+    line-height: 0.99;
+    letter-spacing: -0.066em;
+  }
+
+  .intro-detail { max-width: 410px; padding-bottom: 0.2rem; }
+  .intro-detail p, .followup p { color: var(--muted); line-height: 1.52; font-size: clamp(1rem, 1.32vw, 1.125rem); }
+  .quickstart {
+    display: inline-flex;
+    gap: 1rem;
+    align-items: center;
+    min-height: 44px;
+    margin-top: 0.9rem;
+    padding: 0.55rem 0.8rem 0.55rem 0.9rem;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #1b1433;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+  .quickstart:hover { background: #e1daff; }
+  .intro-detail .release-status { margin-top: 0.55rem; font-size: 0.8125rem; }
+
+  .workspace-frame {
+    border: 1px solid #383943;
+    border-radius: 13px;
+    overflow: hidden;
+    background: #1b1c20;
+    box-shadow: 0 16px 42px #0005;
+  }
+  .workspace img { display: block; width: 100%; height: auto; }
+  figcaption { padding: 0.65rem 0 0; color: var(--muted); font-size: 0.8125rem; }
+
+  .followup {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.95fr);
+    gap: clamp(1.5rem, 5vw, 5rem);
+    margin: 1.85rem 0 0;
+    padding: 1.35rem 0 1.75rem;
+    border-top: 1px solid var(--line);
+  }
+  h2 { font-size: clamp(1.5rem, 3vw, 2.4rem); letter-spacing: -0.04em; font-weight: 620; }
+  .followup a { gap: 0.4rem; margin-top: 0.25rem; color: var(--accent); font-size: 0.9rem; font-weight: 570; }
+
+  @media (max-width: 830px) {
+    .shell { width: calc(100% - 44px); }
+    .intro, .followup { grid-template-columns: 1fr; gap: 1rem; }
+    .intro-detail { max-width: 530px; }
+    .desktop-only { display: none; }
+  }
+
+  @media (max-width: 480px) {
+    .shell { width: calc(100% - 32px); }
+    .header-inner { min-height: 55px; gap: 0.375rem; }
+    .wordmark, nav { font-size: 0.875rem; }
+    nav { gap: 0.375rem; }
+    .intro { padding: 1.5rem 0 1.3rem; }
+    .workspace-frame { border-radius: 8px; }
+    .followup { margin-top: 1.4rem; padding-bottom: 1.4rem; }
+  }
+</style>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
@@ -22,6 +22,8 @@ import {
 import { useAppState, type Family, type PromptSlot } from "./useAppState";
 import InboxPilotEntry from "./InboxPilot";
 import "./styles.css";
+
+const Terminals = lazy(() => import("./Terminals"));
 
 type Status = "working" | "idle" | "unknown";
 type Filter = "all" | Family;
@@ -106,6 +108,11 @@ function roleIcon(role: string) {
 }
 
 export default function Board() {
+  const [hasTerminals, setHasTerminals] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  useEffect(() => {
+    void invoke<boolean>("terminals_available").then(setHasTerminals, () => setHasTerminals(false));
+  }, []);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [pinned, setPinned] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -186,6 +193,7 @@ export default function Board() {
   );
 
   useEffect(() => {
+    if (terminalOpen) return;
     const loadShortcut = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
       if (!/^Digit[1-5]$/.test(event.code)) return;
@@ -196,7 +204,7 @@ export default function Board() {
     };
     window.addEventListener("keydown", loadShortcut);
     return () => window.removeEventListener("keydown", loadShortcut);
-  }, [loadPrompt, visiblePrompts]);
+  }, [loadPrompt, visiblePrompts, terminalOpen]);
 
   const choose = async (row: SessionRow) => {
     const key = keyOf(row);
@@ -315,12 +323,22 @@ export default function Board() {
   const codexCount = snap?.codex.length ?? 0;
 
   return (
-    <div className="app">
+    <div className={terminalOpen ? "app terminal-open" : "app"}>
       <header className="topbar">
         <span className="brand">
           <Activity size={12} />
           <b>Agent Control</b>
         </span>
+        {hasTerminals && (
+          <button
+            className="terminal-toggle"
+            aria-pressed={terminalOpen}
+            onClick={() => setTerminalOpen((visible) => !visible)}
+            title={terminalOpen ? "Return to board and leave terminals running" : "Manage local terminals"}
+          >
+            <Terminal size={13} />{terminalOpen ? "Board" : "Terminals"}
+          </button>
+        )}
         <button
           className={`icon ${pinned ? "on" : ""}`}
           onClick={togglePin}
@@ -330,6 +348,12 @@ export default function Board() {
           {pinned ? <Pin size={12} /> : <PinOff size={12} />}
         </button>
       </header>
+
+      {terminalOpen && (
+        <Suspense fallback={<div className="terminal-panel">Opening terminals…</div>}>
+          <Terminals />
+        </Suspense>
+      )}
 
       <nav className="tabs" aria-label="Filter sessions">
         <button

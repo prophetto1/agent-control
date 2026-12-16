@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::time::Instant;
 
 use crate::Error;
@@ -46,8 +46,9 @@ impl CodexClient {
 
     /// Spawn an arbitrary app-server-compatible command (tests use a fake).
     pub async fn spawn_with(bin: &str, args: &[&str]) -> Result<Self, Error> {
-        let mut child = Command::new(bin)
+        let mut child = crate::native_command(bin)
             .args(args)
+            .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -123,7 +124,9 @@ impl CodexClient {
                 Ok(v) => v,
                 Err(_) => continue,
             };
-            if value.get("id").and_then(Value::as_i64) != Some(id as i64) {
+            if value.get("method").is_some()
+                || value.get("id").and_then(Value::as_i64) != Some(id as i64)
+            {
                 // Notification or an unrelated reply.
                 continue;
             }
@@ -183,7 +186,10 @@ impl CodexClient {
             )
             .await;
         let (rows, newest_first) = match listed {
-            Ok(result) => (normalize_items(&result), true),
+            Ok(result) => {
+                check_thread(&result, thread_id)?;
+                (normalize_items(&result), true)
+            }
             Err(Error::Rpc {
                 code: Some(-32601),
                 ref message,
@@ -195,6 +201,7 @@ impl CodexClient {
                         json!({ "threadId": thread_id, "includeTurns": true }),
                     )
                     .await?;
+                check_thread(&result, thread_id)?;
                 (normalize_turns(&result), false)
             }
             Err(error) => return Err(error),
@@ -206,7 +213,10 @@ impl CodexClient {
             rows.iter().rfind(is_assistant)
         }
         .map(|row| row.text.clone());
-        Ok(CodexTranscript { rows, latest_assistant })
+        Ok(CodexTranscript {
+            rows,
+            latest_assistant,
+        })
     }
 
     /// Create a disposable thread and return its id (no turn is run).
@@ -258,9 +268,17 @@ impl CodexClient {
                 }),
             )
             .await?;
-        let submission_id = result["queuedSubmission"]["id"]
+        check_thread(&result, thread_id)?;
+        let queued = &result["queuedSubmission"];
+        if let Some(echo) = queued.get("clientUserMessageId")
+            && echo.as_str() != Some(&client_user_message_id)
+        {
+            return Err(unconfirmed());
+        }
+        let submission_id = queued["id"]
             .as_str()
-            .unwrap_or(&client_user_message_id)
+            .filter(|id| valid_receipt_id(id))
+            .ok_or_else(unconfirmed)?
             .to_string();
         Ok(Receipt {
             family: Family::Codex,
@@ -435,32 +453,71 @@ fn normalize_item(item: &Value, turn_id: &str, index: usize) -> Option<Transcrip
 /// submission is readable with `thread/queue/list`. A thread that never ran has
 /// no rollout and is refused with `no rollout found for thread id`.
 pub async fn queue_message_cli(bin: &str, thread_id: &str, text: &str) -> Result<Receipt, Error> {
-    let out = Command::new(bin)
-        .args(["queue", "--thread", thread_id, "--message", text])
-        .output()
-        .await?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(30),
+        crate::native_command(bin)
+            .args(["queue", "--thread", thread_id, "--message", text])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| Error::Timeout("codex queue (admission unknown, check before retrying)"))??;
     if !out.status.success() {
         return Err(Error::Process {
             command: format!("{bin} queue --thread {thread_id}"),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
     }
-    // `codex queue` prints: "Queued message <id> for thread <thread-id>."
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let queued_id = stdout
-        .split("Queued message ")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-        .map(str::to_string)
-        .filter(|id| !id.is_empty())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let stdout = std::str::from_utf8(&out.stdout).map_err(|_| unconfirmed())?;
+    let queued_id = queue_admission(stdout, thread_id)?;
     Ok(Receipt {
         family: Family::Codex,
         target_id: thread_id.to_string(),
-        submission_id: queued_id,
+        submission_id: queued_id.to_owned(),
         status: ReceiptStatus::Queued,
         error: None,
     })
+}
+
+fn check_thread(result: &Value, expected: &str) -> Result<(), Error> {
+    for id in [
+        result.get("threadId"),
+        result["thread"].get("id"),
+        result["queuedSubmission"].get("threadId"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if id.as_str() != Some(expected) {
+            return Err(Error::Protocol(
+                "app-server thread identity mismatch".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unconfirmed() -> Error {
+    Error::Protocol("Codex admission unconfirmed. Check the thread before retrying".into())
+}
+
+fn valid_receipt_id(id: &str) -> bool {
+    !id.is_empty() && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn queue_admission<'a>(stdout: &'a str, thread_id: &str) -> Result<&'a str, Error> {
+    let mut confirmations = stdout
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Queued message "));
+    let id = confirmations
+        .next()
+        .and_then(|line| line.strip_suffix(&format!(" for thread {thread_id}.")))
+        .filter(|id| valid_receipt_id(id))
+        .ok_or_else(unconfirmed)?;
+    if confirmations.next().is_some() {
+        return Err(unconfirmed());
+    }
+    Ok(id)
 }
 
 fn now_secs() -> i64 {
@@ -468,4 +525,31 @@ fn now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn requires_one_queue_confirmation_for_the_exact_target() {
+        let line = "Queued message m1 for thread t:1.\r\n";
+        assert_eq!(queue_admission(line, "t:1").unwrap(), "m1");
+        assert!(queue_admission(line, "t:12").is_err());
+        assert!(queue_admission(&line.repeat(2), "t:1").is_err());
+        for invalid in [
+            "",
+            "Queued message  for thread t:1.",
+            "Queued message m1 m2 for thread t:1.",
+        ] {
+            assert!(queue_admission(invalid, "t:1").is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_a_conflicting_app_server_thread() {
+        assert!(check_thread(&json!({"thread":{"id":"t1"}}), "t1").is_ok());
+        assert!(check_thread(&json!({"thread":{"id":"t2"}}), "t1").is_err());
+        assert!(check_thread(&json!({"queuedSubmission":{"threadId":"t2"}}), "t1").is_err());
+    }
 }

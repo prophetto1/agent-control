@@ -1,0 +1,12 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "prime-agent"
+display_name = "Prime Agent"
+family = "prime-agent"
+primary_transport = "pty"
+
+[transports.pty]
+command = "prime-agent"
+
+[transports.acp]
+command = "prime-agent"
+args = ["--mode", "acp"]

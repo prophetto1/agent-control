@@ -85,6 +85,47 @@ async fn send_path_is_a_short_lived_connection_with_a_receipt() {
     );
 }
 
+#[tokio::test]
+async fn a_different_resumed_id_cannot_receive_the_prompt() {
+    let methods = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (url, server) = spawn_gateway(methods.clone(), Arc::default()).await;
+    let result = send_message(&attach_info(url), "some-other-session", "do not forward").await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("identity mismatch")
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        *methods.lock().unwrap(),
+        ["client.capabilities", "session.resume"]
+    );
+}
+
+#[tokio::test]
+async fn a_different_transcript_id_is_rejected() {
+    let methods = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (url, server) = spawn_gateway(methods.clone(), Arc::default()).await;
+    let mut client = HermesClient::connect(&attach_info(url)).await.unwrap();
+    let result = client.transcript("some-other-session", 3).await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("identity mismatch")
+    );
+    client.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(*methods.lock().unwrap(), ["session.transcript"]);
+}
+
 fn attach_info(url: String) -> AttachInfo {
     AttachInfo {
         url,
@@ -139,6 +180,15 @@ async fn serve(mut ws: Ws, methods: Arc<Mutex<Vec<String>>>) {
         };
         let method = request["method"].as_str().unwrap_or_default().to_string();
         methods.lock().unwrap().push(method.clone());
+        // Server requests and client requests have independent numeric ID spaces.
+        ws.send(Message::text(
+            json!({
+                "jsonrpc":"2.0", "id":request["id"], "method":"server/request", "params":{}
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
         let result = match method.as_str() {
             "session.active_list" => json!({
                 "sessions": [{

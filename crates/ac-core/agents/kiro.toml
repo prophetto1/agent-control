@@ -1,0 +1,10 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "kiro"
+display_name = "Kiro CLI"
+family = "kiro"
+aliases = ["kiro-cli"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "kiro-cli"
+args = ["chat"]

@@ -1,0 +1,16 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "opencode"
+display_name = "OpenCode"
+family = "opencode"
+aliases = ["open-code"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "opencode"
+
+[transports.acp]
+command = "opencode"
+args = ["acp"]
+
+[terminal]
+screen_rules = "opencode"

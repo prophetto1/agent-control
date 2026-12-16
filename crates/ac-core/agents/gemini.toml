@@ -1,0 +1,16 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "gemini"
+display_name = "Gemini CLI"
+family = "gemini"
+aliases = ["gemini-cli"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "gemini"
+
+[transports.acp]
+command = "gemini"
+args = ["--acp"]
+
+[terminal]
+screen_rules = "gemini"

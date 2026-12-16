@@ -1,0 +1,12 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "qwen"
+display_name = "Qwen Code"
+family = "qwen"
+aliases = ["qwen-code"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "qwen"
+
+[terminal]
+screen_rules = "qwen"

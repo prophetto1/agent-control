@@ -1,0 +1,3 @@
+# Keep Starlight's MDX integration on its supported Markdown engine.
+overrides:
+  '@astrojs/starlight>@astrojs/mdx': 8.1.6

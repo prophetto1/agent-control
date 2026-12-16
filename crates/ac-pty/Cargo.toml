@@ -1,0 +1,20 @@
+[package]
+name = "ac-pty"
+version = "0.1.0"
+edition = "2024"
+description = "Windows-first pseudo-terminal supervisor for Agent Control v2 (portable-pty + ConPTY, vt100 screen rendering)."
+
+[dependencies]
+portable-pty = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "time"] }
+vt100 = "0.18"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.0.3"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

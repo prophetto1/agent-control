@@ -1,0 +1,15 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "pi"
+display_name = "Pi"
+family = "pi"
+aliases = ["pi-coding-agent"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "pi"
+
+[transports.acp]
+command = "pi-acp"
+
+[terminal]
+screen_rules = "pi"

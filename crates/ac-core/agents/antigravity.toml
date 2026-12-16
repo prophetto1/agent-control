@@ -1,0 +1,12 @@
+# Agent of Empires cabc21ce9c28, src/agents.rs. See THIRD_PARTY.md.
+id = "antigravity"
+display_name = "Antigravity CLI"
+family = "antigravity"
+aliases = ["agy"]
+primary_transport = "pty"
+
+[transports.pty]
+command = "agy"
+
+[terminal]
+screen_rules = "antigravity"
