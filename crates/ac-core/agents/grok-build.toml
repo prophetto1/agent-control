@@ -1,0 +1,10 @@
+id = "grok-build"
+display_name = "Grok Build"
+family = "grok-build"
+aliases = ["grok"]
+primary_transport = "acp"
+notes = "ACP transport via xai-acp-lib (persistent NDJSON JSON-RPC). Exact CLI invocation to confirm with `grok --help` in the checked checkout before first launch."
+
+[transports.acp]
+command = "grok"
+args = []

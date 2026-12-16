@@ -1,0 +1,15 @@
+id = "claude-code"
+display_name = "Claude Code"
+family = "claude-code"
+aliases = ["claude"]
+primary_transport = "stream_json"
+resume_args = ["--resume", "{session_id}"]
+notes = "Anthropic CLI stream-json mode; ACP through @agentclientprotocol/claude-agent-acp."
+
+[transports.acp]
+command = "npx"
+args = ["-y", "@agentclientprotocol/claude-agent-acp"]
+
+[transports.stream_json]
+command = "claude"
+args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json"]

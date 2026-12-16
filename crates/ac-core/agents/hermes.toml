@@ -1,0 +1,15 @@
+id = "hermes"
+display_name = "Hermes"
+family = "hermes"
+aliases = ["hermes-agent"]
+primary_transport = "gateway"
+resume_args = ["--resume", "{session_id}"]
+notes = "Gateway WebSocket JSON-RPC for existing sessions; `hermes acp` for a session AC starts itself."
+
+[transports.gateway]
+command = "hermes"
+args = ["gateway", "attach", "--json"]
+
+[transports.acp]
+command = "hermes"
+args = ["acp"]

@@ -1,0 +1,10 @@
+[package]
+name = "ac-pty"
+version = "0.1.0"
+edition = "2024"
+description = "Windows-first pseudo-terminal supervisor for Agent Control v2 (portable-pty + ConPTY, vt100 screen rendering)."
+
+[dependencies]
+portable-pty = "0.9"
+thiserror = "2"
+vt100 = "0.18"

@@ -1,0 +1,15 @@
+id = "codex"
+display_name = "Codex"
+family = "codex"
+aliases = ["codex-cli"]
+primary_transport = "app_server"
+resume_args = ["resume", "{session_id}"]
+notes = "`codex app-server` JSON-RPC over stdio; ACP adapter available through @agentclientprotocol/codex-acp."
+
+[transports.app_server]
+command = "codex"
+args = ["app-server"]
+
+[transports.acp]
+command = "npx"
+args = ["-y", "@agentclientprotocol/codex-acp"]
