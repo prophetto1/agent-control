@@ -7,6 +7,7 @@ import {
   Brain,
   Check,
   Circle,
+  MessageSquare,
   Mic,
   Pin,
   PinOff,
@@ -24,6 +25,7 @@ import InboxPilotEntry from "./InboxPilot";
 import "./styles.css";
 
 const Terminals = lazy(() => import("./Terminals"));
+const Chats = lazy(() => import("./Chats"));
 
 type Status = "working" | "idle" | "unknown";
 type Filter = "all" | Family;
@@ -109,7 +111,10 @@ function roleIcon(role: string) {
 
 export default function Board() {
   const [hasTerminals, setHasTerminals] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [surface, setSurface] = useState<"board" | "terminals" | "chats">("board");
+  const [chatBusy, setChatBusy] = useState(false);
+  const terminalOpen = surface === "terminals";
+  const chatOpen = surface === "chats";
   useEffect(() => {
     void invoke<boolean>("terminals_available").then(setHasTerminals, () => setHasTerminals(false));
   }, []);
@@ -193,7 +198,7 @@ export default function Board() {
   );
 
   useEffect(() => {
-    if (terminalOpen) return;
+    if (surface !== "board") return;
     const loadShortcut = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
       if (!/^Digit[1-5]$/.test(event.code)) return;
@@ -204,7 +209,7 @@ export default function Board() {
     };
     window.addEventListener("keydown", loadShortcut);
     return () => window.removeEventListener("keydown", loadShortcut);
-  }, [loadPrompt, visiblePrompts, terminalOpen]);
+  }, [loadPrompt, visiblePrompts, surface]);
 
   const choose = async (row: SessionRow) => {
     const key = keyOf(row);
@@ -323,22 +328,27 @@ export default function Board() {
   const codexCount = snap?.codex.length ?? 0;
 
   return (
-    <div className={terminalOpen ? "app terminal-open" : "app"}>
+    <div className={terminalOpen ? "app terminal-open" : chatOpen ? "app chat-open" : "app"}>
       <header className="topbar">
         <span className="brand">
           <Activity size={12} />
           <b>Agent Control</b>
         </span>
-        {hasTerminals && (
+        {hasTerminals && <div className="desktop-views">
+          <button className="terminal-toggle" aria-pressed={chatOpen} disabled={chatBusy}
+            onClick={() => setSurface(chatOpen ? "board" : "chats")}
+            title={chatOpen ? "Return to board and leave chats running" : "Managed chats"}>
+            <MessageSquare size={13} />{chatOpen ? "Board" : "Chats"}
+          </button>
           <button
-            className="terminal-toggle"
+            className="terminal-toggle" disabled={chatBusy}
             aria-pressed={terminalOpen}
-            onClick={() => setTerminalOpen((visible) => !visible)}
+            onClick={() => setSurface(terminalOpen ? "board" : "terminals")}
             title={terminalOpen ? "Return to board and leave terminals running" : "Manage local terminals"}
           >
             <Terminal size={13} />{terminalOpen ? "Board" : "Terminals"}
           </button>
-        )}
+        </div>}
         <button
           className={`icon ${pinned ? "on" : ""}`}
           onClick={togglePin}
@@ -349,6 +359,11 @@ export default function Board() {
         </button>
       </header>
 
+      {chatOpen && (
+        <Suspense fallback={<div className="chat-panel">Opening chats…</div>}>
+          <Chats onBusy={setChatBusy} />
+        </Suspense>
+      )}
       {terminalOpen && (
         <Suspense fallback={<div className="terminal-panel">Opening terminals…</div>}>
           <Terminals />

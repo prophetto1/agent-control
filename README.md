@@ -208,7 +208,7 @@ cargo test --locked -p ac-adapters --test windows_startup -- --ignored --nocaptu
 
 [The Windows session manager](docs/windows-session-host.md) keeps live harness terminals outside the desktop process. Open **Terminals** in the Windows app, pick an installed harness and a trusted folder, and choose **Launch**. **All terminals** leaves the worker running. Reopen it to watch or choose **Take control** to type. The optional `ac-host` CLI shares the same host. A host restart ends live terminals.
 
-The same host supports [live ACP conversations](docs/windows-session-host.md#manage-a-live-acp-conversation) with independent turn submission, text updates, cancellation and close. Both transports survive client exit while the host is running.
+For a [managed conversation](docs/windows-session-host.md#use-chats), select **Chats → New chat**, choose an installed ACP harness and a trusted folder, then select **Start chat**. You can quit the desktop during a reply. While the Windows host and worker are still running, reopen **Chats** and select the same session ID to continue. **Cancel reply** targets one turn. **Close chat** stops an idle worker and removes the host’s retained history. Desktop chat prompts decline new ACP permission requests.
 
 ### Check the session controller
 

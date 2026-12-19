@@ -1,7 +1,7 @@
 //! Local terminal controls for the regular desktop only. The inbox pilot has
 //! a separate authority boundary. Never return host errors containing paths.
 use super::inbox::Pilot;
-use ac_host::{Change, Endpoint, Reply, Request, cli};
+use ac_host::{Change, Reply, Request, cli};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tauri::{State, WebviewWindow};
@@ -28,7 +28,7 @@ const DESKTOP_PROFILES: &[&str] = &[
     "vibe",
 ];
 
-fn desktop_profile(name: &str) -> Option<&'static str> {
+pub(super) fn desktop_profile(name: &str) -> Option<&'static str> {
     let id = ac_adapters::control::Profile::resolve(name).ok()?.id();
     DESKTOP_PROFILES.contains(&id).then_some(id)
 }
@@ -108,7 +108,7 @@ pub(super) async fn terminal_call(
     if !terminals_available(window, pilot) {
         return Err("disabled");
     }
-    let ep = Endpoint::current().map_err(|_| "unavailable")?;
+    let ep = super::desktop_endpoint()?;
     let apply = |host, change| Request::Apply {
         host,
         operation: Uuid::new_v4(),

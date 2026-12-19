@@ -61,6 +61,12 @@ body {
   color: var(--accent);
 }
 
+.desktop-views {
+  display: flex;
+  margin-left: auto;
+}
+
+.app.chat-open > :not(.topbar, .chat-panel),
 .app.terminal-open > :not(.topbar, .terminal-panel) {
   display: none;
 }

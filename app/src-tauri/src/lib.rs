@@ -17,9 +17,29 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
 
+#[cfg(windows)]
+mod chats;
 mod inbox;
 #[cfg(windows)]
 mod terminals;
+
+#[cfg(all(test, windows))]
+mod chat_smoke;
+
+// Tests must never attach to the user's Windows session host.
+#[cfg(windows)]
+fn desktop_endpoint() -> Result<ac_host::Endpoint, &'static str> {
+    #[cfg(test)]
+    let endpoint = ac_host::Endpoint::isolated(
+        std::env::var("AC_CHAT_TEST_PIPE")
+            .ok()
+            .and_then(|id| id.parse().ok())
+            .ok_or("disabled")?,
+    );
+    #[cfg(not(test))]
+    let endpoint = ac_host::Endpoint::current();
+    endpoint.map_err(|_| "unavailable")
+}
 
 #[derive(Default)]
 struct Board {
@@ -494,6 +514,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            chats::chat_profiles,
+            #[cfg(windows)]
+            chats::chat_call,
             #[cfg(windows)]
             terminals::terminals_available,
             #[cfg(windows)]

@@ -1,0 +1,2045 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Control — Current design reference (v4)</title>
+<style>
+  :root {
+    --ui-font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono-font: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+    --page-bg: #070909;
+    --page-text: #e8eee9;
+    --page-muted: #8d9b93;
+    --page-line: #1f2925;
+  }
+
+  [data-theme="cockpit"] {
+    --chrome: #0a0e0c;
+    --canvas: #101613;
+    --elevated: #161e1a;
+    --elevated-2: #1b2520;
+    --line: rgba(232, 238, 233, 0.09);
+    --line-soft: rgba(232, 238, 233, 0.05);
+    --text: #e8eee9;
+    --muted: #8d9b93;
+    --faint: #84928a;
+    --accent: #e4a24a;
+    --accent-ink: #1a1205;
+    --working: #72ba8d;
+    --idle: #6f7d75;
+    --warn: #e4a24a;
+    --danger: #d96e61;
+    --user-tint: rgba(228, 162, 74, 0.07);
+    --frame-shadow: 0 28px 70px rgba(0, 0, 0, 0.46);
+  }
+
+  [data-theme="chalk"] {
+    --chrome: #e5eae3;
+    --canvas: #f2f5f1;
+    --elevated: #fbfcfa;
+    --elevated-2: #e4eae3;
+    --line: rgba(24, 32, 29, 0.11);
+    --line-soft: rgba(24, 32, 29, 0.06);
+    --text: #18201d;
+    --muted: #526059;
+    --faint: #5a6861;
+    --accent: #315f8c;
+    --accent-ink: #ffffff;
+    --working: #226a4a;
+    --idle: #66746c;
+    --warn: #8f5a1a;
+    --danger: #a34236;
+    --user-tint: rgba(49, 95, 140, 0.07);
+    --frame-shadow: 0 28px 70px rgba(0, 0, 0, 0.22);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+
+  body {
+    background: var(--page-bg);
+    color: var(--page-text);
+    font-family: var(--ui-font);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button { font: inherit; cursor: pointer; }
+
+  .page { max-width: 1540px; margin: 0 auto; padding: 34px 24px 72px; }
+
+  .masthead {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 28px;
+    flex-wrap: wrap;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--page-line);
+  }
+
+  .eyebrow {
+    margin: 0 0 10px;
+    color: #e4a24a;
+    font: 600 11px/1.2 var(--mono-font);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .masthead h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+  .masthead p { margin: 0; max-width: 680px; color: var(--page-muted); font-size: 13px; line-height: 1.5; }
+
+  .block { margin-top: 38px; }
+
+  .sec-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .sec-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .sec-head p { margin: 0; max-width: 1100px; color: var(--page-muted); font-size: 12.5px; }
+
+  .frames { display: flex; align-items: flex-start; justify-content: center; gap: 28px; flex-wrap: wrap; }
+  .with-notes { display: flex; align-items: flex-start; justify-content: center; gap: 32px; flex-wrap: wrap; }
+
+  .side-notes { width: 440px; max-width: 100%; padding-top: 6px; color: var(--page-muted); font-size: 12.5px; line-height: 1.55; }
+  .side-notes h3 { margin: 0 0 8px; color: var(--page-text); font-size: 14px; font-weight: 600; }
+  .side-notes ul { margin: 0; padding-left: 16px; }
+  .side-notes li { margin-bottom: 6px; }
+
+  /* Frames */
+  .app-frame {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--canvas);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--frame-shadow);
+    font-size: 13.5px;
+    line-height: 1.42;
+  }
+
+  .app-frame.split { width: 720px; height: 900px; }
+  .app-frame.compact { width: 420px; height: 640px; }
+
+  .titlebar {
+    height: 44px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 10px 0 14px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .brand {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 24px;
+    padding-right: 12px;
+    border-right: 1px solid var(--line-soft);
+    color: var(--text);
+    font: 600 11px/1 var(--mono-font);
+    letter-spacing: 0.11em;
+  }
+
+  .brand-mark { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+
+  .title-context { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+
+  .title-session {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .title-meta { flex: 0 0 auto; color: var(--faint); font: 12px/1 var(--mono-font); white-space: nowrap; }
+
+  .win-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+
+  .win-btn {
+    width: 30px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font: 14px/1 var(--mono-font);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .win-btn.active { background: var(--elevated-2); color: var(--text); }
+  .win-btn svg { width: 15px; height: 15px; display: block; }
+  .rail-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+  .rail-toggle svg { width: 13px; height: 13px; display: block; }
+  .back-btn svg { width: 16px; height: 16px; display: block; }
+
+  .fam-tag { flex: 0 0 auto; color: var(--accent); font: 600 12px/1 var(--mono-font); letter-spacing: 0.06em; }
+
+  .state-dot {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    border: 1px solid var(--idle);
+    background: transparent;
+  }
+
+  .state-dot.working { background: var(--working); border-color: var(--working); }
+  .state-dot.attention { background: var(--warn); border-color: var(--warn); border-radius: 1px; transform: rotate(45deg); }
+  .state-dot.blocked { background: var(--danger); border-color: var(--danger); }
+
+  .fam {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--faint);
+    font: 600 11px/1 var(--mono-font);
+  }
+
+  /* Split layout */
+  .v3-body { flex: 1; min-height: 0; display: flex; }
+
+  .rail {
+    width: 248px;
+    flex: 0 0 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--chrome);
+    border-right: 1px solid var(--line);
+  }
+
+  .rail-filters {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .rf {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    color: var(--muted);
+    font: 600 11px/1 var(--mono-font);
+    white-space: nowrap;
+  }
+
+  .rf.on { background: var(--elevated-2); color: var(--text); }
+  .rf .state-dot { width: 6px; height: 6px; }
+
+  .rail-head {
+    height: 28px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    color: var(--faint);
+    font: 600 10.5px/1 var(--mono-font);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .rh-right { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); font: 10.5px/1 var(--mono-font); letter-spacing: 0.02em; text-transform: none; }
+
+  .rail-toggle {
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: 12px/1 var(--mono-font);
+  }
+
+  .rail-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+
+  .rail-foot {
+    flex: 0 0 auto;
+    padding: 9px 12px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--faint);
+    font: 11px/1.4 var(--mono-font);
+  }
+
+  .rail-action {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 12px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .session {
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 12px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--muted);
+  }
+
+  .session.selected { background: var(--elevated-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .session.selected .fam { color: var(--text); border-color: var(--line); }
+
+  .session-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+
+  .session .meta { color: var(--faint); font: 11px/1 var(--mono-font); white-space: nowrap; }
+  .session.agent .session-title { flex: 0 1 auto; }
+  .session .addr { flex: 0 0 auto; white-space: nowrap; color: var(--faint); font: 11px/1 var(--mono-font); }
+
+  /* Collapsed rail (48 px status strip) */
+  .app-frame.rail-collapsed .rail { width: 48px; }
+
+  .app-frame.rail-collapsed .rail-filters,
+  .app-frame.rail-collapsed .rail-foot,
+  .app-frame.rail-collapsed .rail-action,
+  .app-frame.rail-collapsed .rh-title,
+  .app-frame.rail-collapsed .rh-sort,
+  .app-frame.rail-collapsed .session-title,
+  .app-frame.rail-collapsed .session .meta,
+  .app-frame.rail-collapsed .session .addr { display: none; }
+
+  .app-frame.rail-collapsed .rail-head { justify-content: center; padding: 0; }
+  .app-frame.rail-collapsed .session { justify-content: center; gap: 4px; padding: 0; }
+  .app-frame.rail-collapsed .session .fam { width: 16px; height: 16px; font-size: 10px; }
+  .app-frame.rail-collapsed .state-dot { width: 6px; height: 6px; }
+
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--canvas); }
+
+  .transcript { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  .trows {
+    flex: 1;
+    min-height: 0;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    overflow: hidden;
+  }
+
+  .trow {
+    display: grid;
+    grid-template-columns: 56px 1fr auto;
+    column-gap: 9px;
+    align-items: start;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .trow.verb { grid-template-columns: 66px 1fr auto; }
+
+  .trow.user {
+    margin: 0 -8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--user-tint);
+  }
+
+  .t-role { padding-top: 1px; color: var(--faint); font: 600 11.5px/1.25 var(--mono-font); letter-spacing: 0.03em; }
+  .trow.user .t-role { color: var(--accent); }
+  .trow.assistant .t-role { color: var(--muted); }
+
+  .t-time { padding-top: 1px; color: var(--faint); font: 11.5px/1.25 var(--mono-font); white-space: nowrap; }
+
+  .trow.tool.grouped { align-items: center; font-size: 12.5px; color: var(--muted); }
+  .trow.tool.grouped .t-role { color: var(--faint); }
+  .group-caret { margin-right: 6px; color: var(--faint); font-size: 10px; }
+
+  .t-sub { margin-top: 3px; color: var(--faint); font: 11px/1.35 var(--mono-font); }
+  .t-sub .prov { color: var(--muted); }
+
+  .tool-mark {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-right: 5px;
+    vertical-align: 1px;
+  }
+
+  .inline-code { padding: 1px 4px; border-radius: 3px; background: var(--elevated-2); color: var(--text); font: 11.5px/1.2 var(--mono-font); }
+  .diff-add { color: var(--working); }
+  .diff-del { color: var(--danger); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    font: 600 10.5px/1 var(--mono-font);
+    white-space: nowrap;
+  }
+
+  .pill.ok { color: var(--working); }
+  .pill.warn { color: var(--warn); }
+  .pill.risk { color: var(--danger); }
+
+  .sub-pills { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+
+  /* Composer: single-row command bar at rest, expands for takes/drafts */
+  .composer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--elevated);
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .command-bar { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+
+  .mic-btn {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .mic-btn svg { width: 17px; height: 17px; display: block; }
+  .mic-btn.active, .mic-btn[aria-pressed="true"] { background: var(--elevated-2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+  .command-input { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 13.5px; }
+  .slot-hint { color: var(--faint); font: 12px/1 var(--mono-font); white-space: nowrap; }
+  .spacer { flex: 1; }
+
+  .send-btn {
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font: 600 12.5px/1 var(--ui-font);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .send-btn.idle { background: transparent; color: var(--faint); }
+
+  .composer-box {
+    min-height: 48px;
+    padding: 10px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: var(--canvas);
+    color: var(--faint);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .composer-box.draft { color: var(--text); border-color: var(--line); }
+  .composer-actions { display: flex; align-items: center; gap: 8px; }
+
+  .ghost-btn {
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font: 12px/1 var(--mono-font);
+  }
+
+  /* Brief strip */
+  .brief-strip {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    padding: 6px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--elevated);
+  }
+
+  .brief-strip .b-label { flex: 0 0 auto; color: var(--accent); font: 600 11px/1 var(--mono-font); letter-spacing: 0.08em; text-transform: uppercase; }
+  .brief-strip .b-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+  .brief-strip .b-text.speaking { color: var(--text); }
+  .brief-strip.muted .b-label, .brief-strip.muted .b-text { color: var(--muted); }
+  .brief-strip.muted .b-btn { opacity: 0.6; }
+
+  .b-btn {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: 11.5px/1 var(--mono-font);
+  }
+
+  .speak-bars, .meter { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; height: 12px; }
+  .speak-bars i { width: 2px; border-radius: 1px; background: var(--working); }
+  .meter i { width: 2px; border-radius: 1px; background: var(--accent); }
+  .meter i.dim { opacity: 0.35; }
+
+  .take-row { display: flex; align-items: center; gap: 8px; color: var(--muted); font: 12px/1 var(--mono-font); }
+  .take-row .rec { color: var(--accent); font-weight: 600; letter-spacing: 0.06em; }
+
+  .caret { display: inline-block; width: 1px; height: 14px; margin-left: 1px; background: var(--accent); vertical-align: -2px; }
+  .draft-meta { color: var(--muted); font: 11.5px/1.35 var(--mono-font); }
+
+  /* Compact list + detail */
+  .filter-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line-soft);
+    overflow: hidden;
+  }
+
+  .v3-list { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  .list-row {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--canvas);
+  }
+
+  .list-row.selected { background: var(--elevated-2); box-shadow: inset 2px 0 0 var(--accent); }
+  .list-row-top { display: flex; align-items: center; gap: 8px; }
+
+  .list-row-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .list-row-top .meta { color: var(--faint); font: 11.5px/1 var(--mono-font); }
+  .list-row-copy { margin: 0; padding-left: 15px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+  .list-row-state { display: inline-flex; align-items: center; gap: 6px; padding-left: 15px; color: var(--muted); font: 11px/1 var(--mono-font); }
+
+  .thead {
+    height: 40px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .thead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--text); }
+  .thead .meta { flex: 0 0 auto; color: var(--faint); font: 12px/1 var(--mono-font); white-space: nowrap; }
+
+  .back-btn {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font: 18px/1 var(--ui-font);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Banners, inline cards, history helpers */
+  .banner {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 16px;
+    border-bottom: 1px solid var(--line-soft);
+    border-left: 2px solid var(--accent);
+    background: var(--elevated);
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .banner b { color: var(--accent); font-weight: 600; }
+
+  .inline-card {
+    flex: 0 0 auto;
+    margin: 12px 16px 14px;
+    padding: 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    background: var(--elevated);
+  }
+
+  .inline-card .c-tag { display: block; margin-bottom: 6px; color: var(--warn); font: 600 10.5px/1 var(--mono-font); letter-spacing: 0.08em; text-transform: uppercase; }
+  .inline-card h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+  .inline-card .c-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+  .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 9px; margin-bottom: 6px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--canvas); font-size: 13px; }
+  .field span { color: var(--faint); font: 600 10.5px/1 var(--mono-font); letter-spacing: 0.06em; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; color: var(--muted); font: 11px/1.3 var(--mono-font); }
+  .chip { padding: 2px 6px; border: 1px solid var(--line); border-radius: 3px; }
+  .card-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .card-actions button { flex: 1; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: 600 12px/1 var(--ui-font); }
+  .card-actions .go { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+
+  .gap-row { padding: 7px 9px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font: 11.5px/1.4 var(--mono-font); }
+
+  .footer-strip {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    padding: 6px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--elevated);
+  }
+
+  .footer-strip .b-label { color: var(--accent); font: 600 11px/1 var(--mono-font); letter-spacing: 0.08em; text-transform: uppercase; }
+  .footer-strip .b-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+  .footer-strip button { height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: 11.5px/1 var(--mono-font); }
+
+  .subnotes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; max-width: 1468px; margin: 16px auto 0; color: var(--page-muted); font-size: 12.5px; line-height: 1.55; }
+  .subnotes p { margin: 0; }
+  .subnotes strong { color: var(--page-text); font-weight: 600; }
+
+  /* Bottom notes */
+  .notes-block {
+    margin-top: 42px;
+    padding-top: 20px;
+    border-top: 1px solid var(--page-line);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 24px;
+    color: var(--page-muted);
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .notes-block h3 { margin: 0 0 6px; color: var(--page-text); font-size: 13.5px; }
+  .notes-block ul { margin: 0; padding-left: 16px; }
+  .notes-block li { margin-bottom: 5px; }
+
+  @media (max-width: 820px) {
+    .masthead { align-items: flex-start; flex-direction: column; }
+    .app-frame.split, .app-frame.compact { max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-mic" viewBox="0 0 24 24">
+    <rect x="9" y="2" width="6" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M5 10a7 7 0 0 0 14 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <line x1="12" y1="17" x2="12" y2="22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <line x1="8" y1="22" x2="16" y2="22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <line x1="9" y1="4" x2="9" y2="20" stroke="currentColor" stroke-width="1.8"/>
+  </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <line x1="15.5" y1="15.5" x2="20" y2="20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24">
+    <line x1="4" y1="7" x2="20" y2="7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="9" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <line x1="4" y1="17" x2="20" y2="17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="15" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  </symbol>
+  <symbol id="i-top" viewBox="0 0 24 24">
+    <line x1="5" y1="20" x2="19" y2="20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M12 16V5M7 10l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+<div class="page">
+  <header class="masthead">
+    <div>
+      <p class="eyebrow">Agent Control / Current design reference / v4</p>
+      <h1>Quiet controls for noisy work.</h1>
+    </div>
+    <p>Current screens only (v4 revamp): unified 44 px titlebar, collapsible rail (248 ↔ 48 px), layered surfaces with hairline dividers instead of boxes, a single-row command-bar composer with mic dictation, and glanceable rows (tinted YOU turns, grouped tool calls, status pills with metadata on hover/click). Split rail 720×900 is the default window; 420×640 master/detail is the compact state. Sample data, system fonts, no external assets — earlier explorations stay archived in index.html.</p>
+  </header>
+
+  <section class="block" id="split">
+    <div class="sec-head">
+      <h2>Default window — Split rail 720×900</h2>
+      <p>Unified 44 px titlebar (brand · session context · window controls) replaces the old three stacked bars. Filters sit at the top of the rail where they filter; surfaces are separated by luminance steps (recessed chrome → canvas → elevated composer) and ~9% hairlines, not full outlines. Quiet Cockpit and Chalk &amp; Cobalt share layout and tokens only.</p>
+    </div>
+    <div class="frames">
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HERMES</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">local-7f2a</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle session rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 12</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+              <span class="rf"><i class="state-dot"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse session rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Triage failing nightly</span><span class="meta">3d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Clean scratch caches</span><span class="meta">4d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 12 sessions</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Transcript tail">
+              <div class="trows">
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+                  <span class="t-time">14:04</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Done — the unread marker follows the selected row and the receipt stays pinned.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the receipt visible until I’ve read it.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Receipt pinned. Two working, one needs input.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Good — I’ll take the bridge scope question next.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>1 tool call · read agent memory notes</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Noted. The bridge scope question is pinned first in the session rail.</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Leave the draft in the composer; I’ll review it after the brief.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Draft kept — nothing sent until you review it.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · read docs/inbox-notes.md</div>
+                  <span class="t-time">14:11</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All quiet — awaiting the next instruction.</div>
+                  <span class="t-time">14:12</span>
+                </div>
+              </div>
+            </section>
+            <section class="composer" aria-label="Composer">
+              <div class="command-bar">
+                <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <div class="command-input">Ask Hermes for the next step…</div>
+                <span class="slot-hint">/ prompts</span>
+                <button class="send-btn idle">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-frame split" data-theme="chalk">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HERMES</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">local-7f2a</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle session rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 12</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+              <span class="rf"><i class="state-dot"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse session rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Triage failing nightly</span><span class="meta">3d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Clean scratch caches</span><span class="meta">4d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 12 sessions</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Transcript tail">
+              <div class="trows">
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+                  <span class="t-time">14:04</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Done — the unread marker follows the selected row and the receipt stays pinned.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the receipt visible until I’ve read it.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Receipt pinned. Two working, one needs input.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Good — I’ll take the bridge scope question next.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>1 tool call · read agent memory notes</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Noted. The bridge scope question is pinned first in the session rail.</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Leave the draft in the composer; I’ll review it after the brief.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Draft kept — nothing sent until you review it.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · read docs/inbox-notes.md</div>
+                  <span class="t-time">14:11</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All quiet — awaiting the next instruction.</div>
+                  <span class="t-time">14:12</span>
+                </div>
+              </div>
+            </section>
+            <section class="composer" aria-label="Composer">
+              <div class="command-bar">
+                <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <div class="command-input">Ask Hermes for the next step…</div>
+                <span class="slot-hint">/ prompts</span>
+                <button class="send-btn idle">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="collapsed">
+    <div class="sec-head">
+      <h2>Rail collapsed — 48 px status strip (Ctrl+\)</h2>
+      <p>The rail toggles between 248 px for triage and a 48 px strip of H/C badges + status dots. The transcript gets ~670 px when you are actually reading or reviewing diffs.</p>
+    </div>
+    <div class="with-notes">
+      <div class="app-frame split rail-collapsed" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HERMES</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">local-7f2a</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn active" type="button" aria-label="Expand session rail (Ctrl+\)" title="Expand rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions (collapsed)">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 12</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+              <span class="rf"><i class="state-dot"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Expand session rail" title="Expand rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-right"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Triage failing nightly</span><span class="meta">3d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Clean scratch caches</span><span class="meta">4d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 12 sessions</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Transcript tail">
+              <div class="trows">
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+                  <span class="t-time">14:04</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Done — the unread marker follows the selected row and the receipt stays pinned.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the receipt visible until I’ve read it.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Receipt pinned. Two working, one needs input.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Good — I’ll take the bridge scope question next.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>1 tool call · read agent memory notes</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Noted. The bridge scope question is pinned first in the session rail.</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Leave the draft in the composer; I’ll review it after the brief.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Draft kept — nothing sent until you review it.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · read docs/inbox-notes.md</div>
+                  <span class="t-time">14:11</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All quiet — awaiting the next instruction.</div>
+                  <span class="t-time">14:12</span>
+                </div>
+              </div>
+            </section>
+            <section class="composer" aria-label="Composer">
+              <div class="command-bar">
+                <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <div class="command-input">Ask Hermes for the next step…</div>
+                <span class="slot-hint">/ prompts</span>
+                <button class="send-btn idle">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side-notes">
+        <h3>Collapse when reading, expand when triaging</h3>
+        <ul>
+          <li><strong>Toggle:</strong> Ctrl+\ or the titlebar button (◧). The rail header chevron does the same. The active titlebar button shows the collapsed state.</li>
+          <li><strong>What stays visible:</strong> the 48 px strip keeps the H/C badge and status dot per row — amber diamond = needs input, green dot = working, hollow = idle — in the same pinned-first order.</li>
+          <li><strong>Why:</strong> expanded 248 px is for triage (titles + ages + filters); collapsed 48 px frees ~200 px so the transcript grows to ~670 px for reading and reviewing diffs.</li>
+          <li><strong>State persists</strong> per window; the filter chips and the footer return when the rail expands.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <section class="block" id="voice">
+    <div class="sec-head">
+      <h2>Voice input — command-bar composer with mic dictation</h2>
+      <p>At rest the composer is one 42 px command bar: mic icon on the left, the input in the middle, a muted Send on the right that only lights up when text or a draft exists. It expands upward only while listening or holding a draft; the Coordinator brief strip docks above it. Nothing auto-sends.</p>
+    </div>
+    <div class="frames">
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HERMES</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">local-7f2a</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle session rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 12</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+              <span class="rf"><i class="state-dot"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse session rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Triage failing nightly</span><span class="meta">3d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Clean scratch caches</span><span class="meta">4d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 12 sessions</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Transcript tail">
+              <div class="trows">
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+                  <span class="t-time">14:04</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Done — the unread marker follows the selected row and the receipt stays pinned.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the receipt visible until I’ve read it.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Receipt pinned. Two working, one needs input.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Good — I’ll take the bridge scope question next.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>1 tool call · read agent memory notes</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Noted. The bridge scope question is pinned first in the session rail.</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Leave the draft in the composer; I’ll review it after the brief.</div>
+                  <span class="t-time">14:10</span>
+                </div>
+              </div>
+            </section>
+            <div class="brief-strip muted" role="status" aria-label="Coordinator brief paused while listening">
+              <span class="b-label">BRIEF</span>
+              <span class="b-text">Paused while listening — the selected session stays put</span>
+              <button class="b-btn" disabled>▶ Play</button>
+            </div>
+            <section class="composer" aria-label="Composer — listening">
+              <div class="composer-box draft">so keep the tail ordering stable when rows arrive late<span class="caret"></span></div>
+              <div class="composer-actions">
+                <span class="take-row">
+                  <span class="rec">● LISTENING 0:03</span>
+                  <span class="meter" aria-hidden="true"><i style="height:4px"></i><i style="height:8px"></i><i style="height:12px"></i><i style="height:7px"></i><i class="dim" style="height:4px"></i></span>
+                </span>
+                <span class="spacer"></span>
+                <button class="mic-btn active" type="button" aria-label="Stop dictation" aria-pressed="true" title="Tap to stop · Esc cancels"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <button class="send-btn idle">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HERMES</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">local-7f2a</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle session rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 12</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+              <span class="rf"><i class="state-dot"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse session rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Triage failing nightly</span><span class="meta">3d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Clean scratch caches</span><span class="meta">4d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 12 sessions</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Transcript tail">
+              <div class="trows">
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+                  <span class="t-time">14:04</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Done — the unread marker follows the selected row and the receipt stays pinned.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Keep the receipt visible until I’ve read it.</div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Receipt pinned. Two working, one needs input.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow user">
+                  <span class="t-role">YOU</span>
+                  <div class="t-body">Good — I’ll take the bridge scope question next.</div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow tool grouped">
+                  <span class="t-role">TOOLS</span>
+                  <div class="t-body"><span class="group-caret">▸</span>1 tool call · read agent memory notes</div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow assistant">
+                  <span class="t-role">HERMES</span>
+                  <div class="t-body">Noted. The bridge scope question is pinned first in the session rail.</div>
+                  <span class="t-time">14:09</span>
+                </div>
+              </div>
+            </section>
+            <div class="brief-strip" role="status" aria-label="Coordinator brief speaking">
+              <span class="b-label">BRIEF</span>
+              <span class="speak-bars" aria-hidden="true"><i style="height:4px"></i><i style="height:9px"></i><i style="height:6px"></i><i style="height:11px"></i><i style="height:5px"></i></span>
+              <span class="b-text speaking">Speaking — “All five pass. I’ll leave the selected session pinned…”</span>
+              <button class="b-btn">■ Stop</button>
+            </div>
+            <section class="composer" aria-label="Composer — draft ready">
+              <div class="composer-box draft">Send the review notes to the docs session and keep the bridge scoped.<span class="caret"></span></div>
+              <div class="draft-meta">Parakeet 0.6B v3 · 1.4 s audio · 0.6 s decode · edit before sending</div>
+              <div class="composer-actions">
+                <span class="slot-hint">/ prompts</span>
+                <span class="spacer"></span>
+                <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <button class="ghost-btn">Discard</button>
+                <button class="send-btn">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="subnotes">
+      <p><strong>Normal composer, mic included.</strong> Like the VS Code agent panels: one input box, a mic icon beside Send. Tap the mic (or Ctrl+Alt+Space) to dictate; tap again or press Esc to stop; VAD ends the take on silence.</p>
+      <p><strong>Transcript lands where you’d type.</strong> Live words fill the composer while you speak; when the take ends it becomes an editable draft with model and timing. Never auto-send — Send is explicit, and the draft is just text you can edit or discard.</p>
+      <p><strong>Briefs and barge-in.</strong> The Coordinator brief lives above the composer, docked; half-duplex: the mic is muted while TTS speaks, and starting to listen cuts playback. Stop stays visible when you switch sessions.</p>
+    </div>
+  </section>
+
+  <section class="block" id="inbox">
+    <div class="sec-head">
+      <h2>Local inbox layer — Tier 0.5 &amp; Tier 1</h2>
+      <p>Optional, local-only, flat roster: named agents get an address and a durable inbox; a plain session can have an inbox and be promoted. Rows show a clean status pill; the raw receipt/attempt metadata sits behind hover or click (one row shown expanded as an example).</p>
+    </div>
+    <div class="frames">
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">INBOX</span>
+            <span class="title-session">Reviewer @reviewer</span>
+            <span class="title-meta">waiting for session</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle agent rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Named agents">
+            <div class="rail-filters" aria-label="Filter agents">
+              <span class="rf on">All 10</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Agents</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse agent rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session selected agent"><i class="state-dot attention" title="unread"></i><span class="fam">H</span><span class="session-title">Reviewer</span><span class="addr">@reviewer</span><span class="meta">unread 1</span></div>
+              <div class="session agent"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Coordinator</span><span class="addr">@coordinator</span><span class="meta">now</span></div>
+              <div class="session agent"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Builder</span><span class="addr">@builder</span><span class="meta">2m</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs</span><span class="addr">@docs</span><span class="meta">1h</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Tester</span><span class="addr">@tester</span><span class="meta">1d</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Planner</span><span class="addr">@planner</span><span class="meta">1d</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Scout</span><span class="addr">@scout</span><span class="meta">2d</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Critic</span><span class="addr">@critic</span><span class="meta">2d</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Scribe</span><span class="addr">@scribe</span><span class="meta">3d</span></div>
+              <div class="session agent"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Indexer</span><span class="addr">@indexer</span><span class="meta">6d</span></div>
+            </div>
+            <div class="rail-action">＋ New named agent</div>
+            <div class="rail-foot">amsd ✓ · local · 10 agents</div>
+          </aside>
+          <div class="main">
+            <section class="transcript" aria-label="Agent inbox">
+              <div class="trows">
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">Coordinator → Reviewer: “Please review the MCP bridge scope changes before I merge.”
+                    <div class="sub-pills"><span class="pill">Admission</span></div>
+                  </div>
+                  <span class="t-time">14:02</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">RECEIVED</span>
+                  <div class="t-body">Reviewer · transcript readback 14:03 · local-9c1e
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                    <div class="t-sub">expanded: <span class="prov">runtime_confirm</span> · marker [ams:83e4…] found in turn · attempt-3</div>
+                  </div>
+                  <span class="t-time">14:03</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">ACTED ON</span>
+                  <div class="t-body">Reviewer · review comment posted · R-12
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+                  </div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow verb tool">
+                  <span class="t-role">DECIDED</span>
+                  <div class="t-body">Jon (owner) · scope change approved · basis R-12
+                    <div class="sub-pills"><span class="pill">Owner</span></div>
+                  </div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">Coordinator → Reviewer: “Follow up on the scope table when you’re back.”
+                    <div class="sub-pills"><span class="pill warn">Queued</span></div>
+                  </div>
+                  <span class="t-time">14:12</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">RECEIVED</span>
+                  <div class="t-body">Reviewer · resumed in local-b41d
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                  </div>
+                  <span class="t-time">14:31</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">ACTED ON</span>
+                  <div class="t-body">Reviewer · scope table updated · R-14
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+                  </div>
+                  <span class="t-time">14:36</span>
+                </div>
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">Reviewer → Coordinator: “Scope table is updated; ready for re-review.”
+                    <div class="sub-pills"><span class="pill">Admission</span></div>
+                  </div>
+                  <span class="t-time">14:37</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">RECEIVED</span>
+                  <div class="t-body">Coordinator · local-7f2a
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                  </div>
+                  <span class="t-time">14:38</span>
+                </div>
+                <div class="trow verb tool">
+                  <span class="t-role">QUEUED</span>
+                  <div class="t-body">Docs → Reviewer: “Add the new scopes to the lifecycle matrix.”
+                    <div class="sub-pills"><span class="pill warn">Unread</span></div>
+                  </div>
+                  <span class="t-time">14:40</span>
+                </div>
+              </div>
+            </section>
+            <section class="composer" aria-label="Composer">
+              <div class="command-bar">
+                <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+                <div class="command-input">Message Reviewer @reviewer…</div>
+                <span class="slot-hint">/ prompts</span>
+                <button class="send-btn idle">Send <span>↑</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">SESSION INBOX</span>
+            <span class="title-session">Tighten transcript ordering</span>
+            <span class="title-meta">Tier 0.5</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" type="button" aria-label="Toggle session rail (Ctrl+\)" title="Toggle rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-panel"></use></svg></button>
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="v3-body">
+          <aside class="rail" aria-label="Sessions">
+            <div class="rail-filters" aria-label="Filter sessions">
+              <span class="rf on">All 10</span>
+              <span class="rf"><i class="state-dot attention"></i>1</span>
+              <span class="rf"><i class="state-dot working"></i>2</span>
+            </div>
+            <div class="rail-head">
+              <span class="rh-title">Sessions</span>
+              <span class="rh-right"><span class="rh-sort">pinned first</span><button class="rail-toggle" type="button" aria-label="Collapse session rail" title="Collapse rail · Ctrl+\"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button></span>
+            </div>
+            <div class="rail-list">
+              <div class="session"><i class="state-dot attention" title="needs input"></i><span class="fam">H</span><span class="session-title">Review MCP bridge scopes</span><span class="meta">9m</span></div>
+              <div class="session selected"><i class="state-dot working" title="working"></i><span class="fam">H</span><span class="session-title">Tighten transcript ordering</span><span class="meta">now</span></div>
+              <div class="session"><i class="state-dot working" title="working"></i><span class="fam">C</span><span class="session-title">Fix Codex reconnect timeout</span><span class="meta">2m</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Add receipt tooltip</span><span class="meta">1h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Summarize nightly logs</span><span class="meta">5h</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Migrate receipt tests</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Update README screenshots</span><span class="meta">1d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">C</span><span class="session-title">Prune old worktrees</span><span class="meta">2d</span></div>
+              <div class="session"><i class="state-dot" title="idle"></i><span class="fam">H</span><span class="session-title">Check OAuth scopes</span><span class="meta">2d</span></div>
+            </div>
+            <div class="rail-foot">amsd ✓ · local · 10 sessions</div>
+          </aside>
+          <div class="main">
+            <div class="banner" role="note"><b>Tier 0.5</b> Hermes · local-7f2a — survives turns and resume; no agent name yet</div>
+            <section class="transcript" aria-label="Session inbox">
+              <div class="trows">
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">Coordinator → this session: “Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.”
+                    <div class="sub-pills"><span class="pill warn">Queued</span></div>
+                  </div>
+                  <span class="t-time">14:05</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">RECEIVED</span>
+                  <div class="t-body">Next turn of local-7f2a · 14:06
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                  </div>
+                  <span class="t-time">14:06</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">ACTED ON</span>
+                  <div class="t-body">local-7f2a · edited useAppState.ts +18 −4 · R-09
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+                  </div>
+                  <span class="t-time">14:07</span>
+                </div>
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">Coordinator → this session: “Report the first failing board test.”
+                    <div class="sub-pills"><span class="pill">Admission</span></div>
+                  </div>
+                  <span class="t-time">14:08</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">RECEIVED</span>
+                  <div class="t-body">Next turn of local-7f2a · 14:09
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                  </div>
+                  <span class="t-time">14:09</span>
+                </div>
+                <div class="trow verb assistant">
+                  <span class="t-role">ACTED ON</span>
+                  <div class="t-body">local-7f2a · board tests ran · 5 passed · R-10
+                    <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+                  </div>
+                  <span class="t-time">14:10</span>
+                </div>
+                <div class="trow verb user">
+                  <span class="t-role">SENT</span>
+                  <div class="t-body">local-7f2a → Coordinator: “Board tests pass; transcript ordering fixed.”
+                    <div class="sub-pills"><span class="pill">Admission</span></div>
+                  </div>
+                  <span class="t-time">14:11</span>
+                </div>
+              </div>
+              <div class="inline-card" role="form" aria-label="Promote session to named agent">
+                <span class="c-tag">Promote session → named agent · Tier 1</span>
+                <h4>Keep this inbox when the session ends</h4>
+                <p class="c-note">A lightweight local agent: the name and inbox follow across sessions and harnesses. No memory yet (Tier 2), no project scoping.</p>
+                <div class="field"><span>NAME</span><b>Reviewer</b></div>
+                <div class="field"><span>ADDRESS</span><b>@reviewer · ams://local/reviewer</b></div>
+                <p class="chips"><span class="chip">instructions · optional</span><span class="chip">one active binding</span><span class="chip">claim or launch-by-identity</span></p>
+                <div class="card-actions">
+                  <button type="button">Not now</button>
+                  <button class="go" type="button">Promote</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="history">
+    <div class="sec-head">
+      <h2>History — four record meanings</h2>
+      <p>All agents in the local workspace. Filter chips at the top; clean pills on every row; one row shown with its raw evidence expanded (the rest reveal on click/hover); explicit gaps instead of hidden omissions.</p>
+    </div>
+    <div class="with-notes">
+      <div class="app-frame split" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="title-context">
+            <span class="fam-tag">HISTORY</span>
+            <span class="title-session">All agents · local workspace</span>
+            <span class="title-meta">read-only</span>
+          </div>
+          <div class="win-actions">
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="filter-row" aria-label="Filter history records">
+          <span class="rf on">All 9</span><span class="rf">SENT 4</span><span class="rf">RECEIVED 2</span><span class="rf">ACTED ON 2</span><span class="rf">DECIDED 1</span>
+        </div>
+        <section class="transcript" aria-label="Agent history">
+          <div class="trows">
+            <div class="trow verb user">
+              <span class="t-role">SENT</span>
+              <div class="t-body">Coordinator → Reviewer: “Please review the MCP bridge scope changes before I merge.”
+                <div class="sub-pills"><span class="pill">Admission</span></div>
+              </div>
+              <span class="t-time">14:02</span>
+            </div>
+            <div class="trow verb assistant">
+              <span class="t-role">RECEIVED</span>
+              <div class="t-body">Reviewer · transcript readback 14:03 · local-9c1e
+                <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+                <div class="t-sub">expanded: <span class="prov">runtime_confirm</span> · marker [ams:83e4…] found · attempt-3</div>
+              </div>
+              <span class="t-time">14:03</span>
+            </div>
+            <div class="trow verb assistant">
+              <span class="t-role">ACTED ON</span>
+              <div class="t-body">Reviewer · review comment posted · R-12
+                <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+              </div>
+              <span class="t-time">14:05</span>
+            </div>
+            <div class="trow verb tool">
+              <span class="t-role">DECIDED</span>
+              <div class="t-body">Jon (owner) · approved the scope change · basis R-12
+                <div class="sub-pills"><span class="pill">Owner</span></div>
+              </div>
+              <span class="t-time">14:08</span>
+            </div>
+            <div class="trow verb user">
+              <span class="t-role">SENT</span>
+              <div class="t-body">Coordinator → Builder: “Rebase the board tests on the new scope.”
+                <div class="sub-pills"><span class="pill warn">Unread</span></div>
+              </div>
+              <span class="t-time">14:07</span>
+            </div>
+            <div class="trow verb assistant">
+              <span class="t-role">RECEIVED</span>
+              <div class="t-body">Builder · transcript readback 14:09 · thread-42ac
+                <div class="sub-pills"><span class="pill ok">Verified ✓</span></div>
+              </div>
+              <span class="t-time">14:09</span>
+            </div>
+            <div class="trow verb assistant">
+              <span class="t-role">ACTED ON</span>
+              <div class="t-body">Builder · board tests updated · R-13
+                <div class="sub-pills"><span class="pill ok">Verified ✓</span><span class="pill">succeeded</span></div>
+              </div>
+              <span class="t-time">14:15</span>
+            </div>
+            <div class="trow verb assistant">
+              <span class="t-role">ACTED ON</span>
+              <div class="t-body">Builder · retry hit spawn guard · R-13b
+                <div class="sub-pills"><span class="pill risk">Failed</span><span class="pill">reported_agent</span></div>
+              </div>
+              <span class="t-time">14:16</span>
+            </div>
+            <div class="trow verb user">
+              <span class="t-role">SENT</span>
+              <div class="t-body">Reviewer → Coordinator: “Scope table is updated; ready for re-review.”
+                <div class="sub-pills"><span class="pill">Admission</span></div>
+              </div>
+              <span class="t-time">14:37</span>
+            </div>
+            <div class="trow verb tool">
+              <span class="t-role">DECIDED</span>
+              <div class="t-body">Jon (owner) · accepted the re-review · basis R-14
+                <div class="sub-pills"><span class="pill">Owner</span></div>
+              </div>
+              <span class="t-time">14:42</span>
+            </div>
+            <div class="gap-row">No recorded input · “Update the scope doc” has an action but no message linked to it</div>
+          </div>
+        </section>
+        <div class="footer-strip" role="note" aria-label="History notes">
+          <span class="b-label">HISTORY</span>
+          <span class="b-text">Reconstructable after sessions end — gaps are shown, not hidden</span>
+          <button>Export</button>
+        </div>
+      </div>
+
+      <aside class="side-notes">
+        <h3>What the trail guarantees</h3>
+        <ul>
+          <li><strong>SENT</strong> is admission, never delivery — the bracketed id is the durable message handle.</li>
+          <li><strong>RECEIVED</strong> is proof in the exact attempt: marker readback, host in-turn confirmation, or turn evidence. An authenticated fetch is only <em>fetched</em>.</li>
+          <li><strong>ACTED ON</strong> carries a result ref and an outcome — succeeded, failed, denied, cancelled. Provenance is labelled <em>verified_host_product</em> or <em>reported_agent</em>.</li>
+          <li><strong>DECIDED</strong> is an owner or named-role grant with cited basis. No agent decision tool exists.</li>
+          <li><strong>Glance first, audit on demand:</strong> rows carry a status pill (Verified ✓, Failed, Owner); raw receipt/attempt metadata appears on click or hover — the second row shows the expanded form.</li>
+          <li><strong>Gaps are explicit</strong> — “no recorded input” / “no basis recorded” are rows, not omissions.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <section class="block" id="compact">
+    <div class="sec-head">
+      <h2>Compact state — Master / detail 420×640</h2>
+      <p>Below ~560 px wide the app shows one pane at a time. A single filter row replaces the old statusline + family tabs; the composer is the same one-row command bar.</p>
+    </div>
+    <div class="frames">
+      <div class="app-frame compact" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="win-actions">
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="filter-row" aria-label="Filter sessions">
+          <span class="rf on">All 5</span>
+          <span class="rf"><i class="state-dot attention"></i>1</span>
+          <span class="rf"><i class="state-dot working"></i>2</span>
+          <span class="rf">H 3</span>
+          <span class="rf">C 2</span>
+        </div>
+        <div class="v3-list" aria-label="Sessions list">
+          <div class="list-row">
+            <div class="list-row-top">
+              <i class="state-dot attention" title="needs input"></i><span class="fam">H</span>
+              <span class="list-row-title">Review MCP bridge scopes</span><span class="meta">9m</span>
+            </div>
+            <p class="list-row-copy">Waiting for a decision on whether workers can read their own token scopes.</p>
+            <div class="list-row-state"><i class="state-dot attention"></i>HERMES · needs input</div>
+          </div>
+          <div class="list-row selected">
+            <div class="list-row-top">
+              <i class="state-dot working" title="working"></i><span class="fam">H</span>
+              <span class="list-row-title">Tighten transcript ordering</span><span class="meta">now</span>
+            </div>
+            <p class="list-row-copy">Patch is in. Running the board tests now.</p>
+            <div class="list-row-state"><i class="state-dot working"></i>HERMES · working</div>
+          </div>
+          <div class="list-row">
+            <div class="list-row-top">
+              <i class="state-dot working" title="working"></i><span class="fam">C</span>
+              <span class="list-row-title">Fix Codex reconnect timeout</span><span class="meta">2m</span>
+            </div>
+            <p class="list-row-copy">Re-running the fake app-server test after the spawn guard.</p>
+            <div class="list-row-state"><i class="state-dot working"></i>CODEX · working</div>
+          </div>
+          <div class="list-row">
+            <div class="list-row-top">
+              <i class="state-dot" title="idle"></i><span class="fam">C</span>
+              <span class="list-row-title">Add receipt tooltip</span><span class="meta">1h</span>
+            </div>
+            <p class="list-row-copy">Queued for the next board pass.</p>
+            <div class="list-row-state"><i class="state-dot"></i>CODEX · idle</div>
+          </div>
+          <div class="list-row">
+            <div class="list-row-top">
+              <i class="state-dot" title="idle"></i><span class="fam">H</span>
+              <span class="list-row-title">Docs audit: lifecycle matrix</span><span class="meta">3h</span>
+            </div>
+            <p class="list-row-copy">No changes since yesterday’s audit.</p>
+            <div class="list-row-state"><i class="state-dot"></i>HERMES · idle</div>
+          </div>
+          <div class="list-row">
+            <div class="list-row-top">
+              <i class="state-dot" title="idle"></i><span class="fam">H</span>
+              <span class="list-row-title">Summarize nightly logs</span><span class="meta">5h</span>
+            </div>
+            <p class="list-row-copy">Scheduled for the next idle slot.</p>
+            <div class="list-row-state"><i class="state-dot"></i>HERMES · idle</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-frame compact" data-theme="cockpit">
+        <div class="titlebar">
+          <div class="brand"><span class="brand-mark"></span> AGENT CONTROL</div>
+          <div class="win-actions">
+            <button class="win-btn" aria-label="Command palette" title="Command palette · Ctrl+K"><svg aria-hidden="true"><use href="#i-search"></use></svg></button>
+            <button class="win-btn" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-sliders"></use></svg></button>
+            <button class="win-btn" aria-label="Always on top" title="Always on top"><svg aria-hidden="true"><use href="#i-top"></use></svg></button>
+          </div>
+        </div>
+        <div class="thead">
+          <button class="back-btn" type="button" aria-label="Back to sessions"><svg aria-hidden="true"><use href="#i-chev-left"></use></svg></button>
+          <span class="fam-tag">HERMES</span>
+          <span class="thead-title">Tighten transcript ordering</span>
+          <span class="meta">local-7f2a</span>
+        </div>
+        <section class="transcript" aria-label="Transcript tail">
+          <div class="trows">
+            <div class="trow user">
+              <span class="t-role">YOU</span>
+              <div class="t-body">Keep the tail ordering stable when tool rows arrive late. Don’t wake the session to read.</div>
+              <span class="t-time">14:02</span>
+            </div>
+            <div class="trow tool grouped">
+              <span class="t-role">TOOLS</span>
+              <div class="t-body"><span class="group-caret">▸</span>3 tool calls · edited <span class="inline-code">useAppState.ts</span> <span class="diff-add">+18</span> <span class="diff-del">−4</span></div>
+              <span class="t-time">14:03</span>
+            </div>
+            <div class="trow assistant">
+              <span class="t-role">HERMES</span>
+              <div class="t-body">Found it: late rows are appended after the baseline. I’m sorting by row key and keeping the selection pinned.</div>
+              <span class="t-time">14:03</span>
+            </div>
+            <div class="trow assistant">
+              <span class="t-role">HERMES</span>
+              <div class="t-body">Patch is in. Running the board tests now; I’ll report the first failure, if any.</div>
+              <span class="t-time">14:04</span>
+            </div>
+            <div class="trow tool grouped">
+              <span class="t-role">TOOLS</span>
+              <div class="t-body"><span class="group-caret">▸</span>2 tool calls · ran board tests <span class="diff-add">5 passed</span></div>
+              <span class="t-time">14:05</span>
+            </div>
+            <div class="trow assistant">
+              <span class="t-role">HERMES</span>
+              <div class="t-body">All five pass. I’ll leave the selected session pinned and keep the receipt visible.</div>
+              <span class="t-time">14:06</span>
+            </div>
+            <div class="trow user">
+              <span class="t-role">YOU</span>
+              <div class="t-body">Keep the unread marker pinned to the selected session, not the top of the list.</div>
+              <span class="t-time">14:06</span>
+            </div>
+            <div class="trow tool grouped">
+              <span class="t-role">TOOLS</span>
+              <div class="t-body"><span class="group-caret">▸</span>1 tool call · ran smoke tests <span class="diff-add">2 passed</span></div>
+              <span class="t-time">14:07</span>
+            </div>
+          </div>
+        </section>
+        <section class="composer" aria-label="Composer">
+          <div class="command-bar">
+            <button class="mic-btn" type="button" aria-label="Dictate with voice" aria-pressed="false" title="Dictate · Ctrl+Alt+Space"><svg aria-hidden="true"><use href="#i-mic"></use></svg></button>
+            <div class="command-input">Ask Hermes for the next step…</div>
+            <button class="send-btn idle">Send <span>↑</span></button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="notes-block">
+    <div>
+      <h3>Chrome &amp; layout</h3>
+      <ul>
+        <li>One unified 44 px titlebar (brand · session context · window controls). The old statusline + session title bars are gone — filters moved into the rail where they filter.</li>
+        <li>Rail 248 px expanded ↔ 48 px status strip (Ctrl+\ or the titlebar ◧ button), keeping H/C badges and status dots in pinned-first order. Collapsed transcript ≈ 670 px.</li>
+        <li>Surfaces by luminance, not boxes: recessed chrome (#0a0e0c) → canvas (#101613) → elevated composer (#161e1a); ~9% hairlines instead of outlines.</li>
+        <li>The 100% zoom readout is no longer chrome — zoom lives in Settings (Ctrl+= / Ctrl+- / Ctrl+0).</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Scale &amp; zoom</h3>
+      <ul>
+        <li>Body 13.5 px, titles 14 px, metadata 11.5–12 px; controls 34 px on desktop (44 px mobile).</li>
+        <li>All sizes in rem off one root scale: Ctrl+= / Ctrl+- / Ctrl+0 map to the WebView2 zoom factor; Windows text scaling is honored.</li>
+        <li>Benchmarks: Fluent caption 12 / body 14, VS Code UI 13 px, macOS HIG 13 pt. Density comes from structure, never shrinking text.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Command bar &amp; voice input</h3>
+      <ul>
+        <li>Composer at rest is one 42 px bar: mic icon left, input middle, muted Send right (lights only when text/draft exists). It expands upward only for listening, playback or a held draft.</li>
+        <li>Mic icon toggles dictation (also Ctrl+Alt+Space): live transcript in the box, then an editable draft with model/timing. Esc cancels; VAD ends on silence; Right Alt stays an opt-in low-level hook.</li>
+        <li>Takes never auto-send — Send is explicit; the draft is normal text you can edit or discard.</li>
+        <li>Brief strip docked above the composer; half-duplex: mic muted while TTS speaks, starting to listen cuts playback; Stop stays visible across sessions.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Glanceable vs auditable</h3>
+      <ul>
+        <li>YOU turns carry a subtle accent tint (left anchor); consecutive tool calls collapse into a dimmer block — ▸ 3 tool calls · +18 −4.</li>
+        <li>Inbox/History rows show a clean status pill (Verified ✓, Failed, Owner, Admission, Unread/Queued); raw receipt/attempt metadata appears on click or hover — the mock shows one expanded row.</li>
+        <li>Failed and denied attempts stay visible with provenance labels; gaps are explicit rows.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Window sizes</h3>
+      <ul>
+        <li><strong>Standard 720×900</strong> (shown): split rail default — about a third of a 1920×1080 monitor, a sixth of 2560×1440.</li>
+        <li><strong>Compact 420×640</strong>: master/detail, used below ~560 px wide.</li>
+        <li><strong>Wide 960×1040</strong>: split rail with room for the inbox layer or longer transcripts.</li>
+        <li>Window stays resizable; the transcript takes the extra height.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Themes &amp; states</h3>
+      <ul>
+        <li>Quiet Cockpit (dark, default) and Chalk &amp; Cobalt (light): identical layout, tokens only, text contrast ≥ 4.5:1 on every surface.</li>
+        <li>Status shapes: ● working (ambient) · ◆ needs input (amber, pinned first, filter chip in the rail) · ○ idle.</li>
+        <li>“Needs input” is a proposed state above the current working / idle / unknown model.</li>
+        <li>Receipts, failure banners, the send-confirmation card, and mobile studies are archived in index.html.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Inbox semantics</h3>
+      <ul>
+        <li><strong>Tier 0</strong> base board needs no identity. <strong>Tier 0.5</strong> session inbox keys on (family, session_ref). <strong>Tier 1</strong> named agent = local roster entry (name → ams://local/&lt;slug&gt;, optional instructions).</li>
+        <li>Bindings: launch-by-identity or first-use claim; one active binding per named agent; a dead session shows “waiting for session”.</li>
+        <li>Free-text sends confirm by default with a required reason; zero auto-send grants at v0.3; no agent decision tool.</li>
+        <li>Tier 2 individual memory is not drawn; PDO’s cloud inbox is a separate product.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+</body>
+</html>

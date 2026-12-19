@@ -1,10 +1,22 @@
 # Windows session manager
 
-Start a terminal once, disconnect and read the same running terminal from another client. The Rust host owns the ConPTY session. The desktop and CLI use the same local named pipe.
+The Windows host owns live terminals and managed chats. The desktop and CLI use the same local named pipe. You can quit the desktop and return to a running worker while the host stays alive.
 
 ## Use the Windows desktop
 
-Open **Terminals** in the top bar. The first visit connects to a running host or starts a hidden copy of the application in host mode. The normal session board keeps its drafts and selection. The separate inbox pilot has no terminal controls.
+### Use Chats
+
+1. Select **Chats → New chat** on the regular Windows board. Choose a harness and a trusted working folder, then select **Start chat**. The menu lists supported profiles. The host must be able to find the installed Agent Client Protocol (ACP) adapter on its PATH. The adapter runs with its configured account and access. Desktop prompts decline new ACP permission requests.
+2. Type a message and press Enter to send or Shift+Enter for a new line. Each message can use up to 16 KiB of UTF-8 text. One reply can run at a time. **Cancel reply** requests a stop for that turn. Wait for the outcome before sending again.
+3. To return later, open **Board** or quit from the tray. Reopen **Chats** and select the same short session ID. Hover over the row to see the full ID. Unsent drafts stay in memory during navigation and disappear on exit. Existing board threads stay separate.
+4. If the connection drops, choose **Reconnect** and check the list or transcript before repeating an action. A slow launch or send may have succeeded. The desktop never resends automatically. A host restart ends recovery.
+5. To end an idle chat, select **Close chat** in the header and confirm. This removes the host’s in-memory history. An interrupted chat stays read-only until you dismiss it the same way. An adapter may keep its own history.
+
+Chats show recent public messages and turn outcomes. A notice appears if older events are missing. See [host retention and CLI commands](#manage-a-live-acp-conversation) for the limits. The inbox pilot has no desktop chat or terminal controls.
+
+### Use Terminals
+
+Open **Terminals** in the top bar. Opening either **Terminals** or **Chats** connects to a running host or starts a hidden copy of the application in host mode. The normal session board keeps its drafts and selection.
 
 1. Choose an available harness, browse for a folder you trust or enter its absolute path, then select **Launch**. The host resolves a native executable from its own PATH and the built-in profile. Availability checks only executable resolution. Sign-in and setup happen inside the harness.
 2. A new terminal requests control. Type in the terminal or use **Esc**, **Ctrl+C** and **Enter**. Paste accepts a single line of plain text up to 16 KiB. Press Enter separately to send it. The controlling view resizes the terminal to the window.
@@ -163,3 +175,13 @@ The host caps active and opening terminals at 128, simultaneous clients at 32, q
 ## Verification
 
 `cargo test --locked -p ac-host` uses temporary workers and isolated pipes. It exercises independent CLI exits, continued progress, duplicate input, wrong versions, stale IDs, selective stop, descendant cleanup and startup with captured output. Two disposable ACP peers reuse tool IDs and receive opposite decisions. The [protocol tests](../crates/ac-acp/src/tests.rs) cover streaming, exact selection, cancellation and expiry. The [PTY tests](../crates/ac-pty/src/output.rs) cover missing bytes and split character boundaries. The [source notices](../THIRD_PARTY.md) identify the CC-Panes cursor port, CCCC process supervision and Empire routing.
+
+For desktop chat coverage, run these commands from the repository root on Windows with WebView2 installed.
+
+```powershell
+pnpm --dir app build
+node --test app/tests/chats.test.mjs
+node app/tests/managed-chat-windows.mjs
+```
+
+The last command drives the rendered controls in three hidden WebView2 test processes. It uses a private pipe, temporary profile and deterministic ACP peer. The CLI samples the live turn before exit, after exit and on reopening. The test then verifies cancellation, a single follow-up reply and confirmed close. It does not exercise a signed-in provider or the system tray.
